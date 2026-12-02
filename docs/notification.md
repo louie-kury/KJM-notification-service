@@ -1,0 +1,59 @@
+# NTF-01 알림 정책과 ERD
+
+알림 저장소에서 구현에 필요한 내용을 요약한다. 팀 공통 계약은 `dev@42d8fb94`의 문서가 기준이다. [PRD §6.8·§6.10](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/prd.md#68-알림--ntf) · [알림 API](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md) · [공통 API](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/README.md#서비스-id와-gateway-매칭)
+
+## 내 알림함과 읽음 처리
+
+모든 알림 API는 Bearer 액세스 토큰으로 로그인한 본인에게 제공한다. 수신자는 인증 주체로 결정한다. 서비스 ID는 `notification-service`이며, Gateway는 `/notification-service/api/**` 요청을 서비스의 `/api/**`로 전달한다.
+
+| 서비스 API | 동작 |
+| --- | --- |
+| `GET /api/notifications` | 내 알림을 생성 시각 최신순으로 반환한다. 페이지 크기는 기본 10개·최대 50개이며, 알림이 없으면 200과 빈 목록을 반환한다. |
+| `GET /api/notifications/unread-count` | 내 알림에서 `read_at IS NULL`인 건수를 센다. 미읽음이 0이면 화면에서 숫자를 숨긴다. |
+| `PATCH /api/notifications/{notificationId}/read` | 알림의 외부 UUID로 찾아 읽음 처리한다. 반복 요청에도 최초 읽음 시각을 보존한다. 타인의 ID와 존재하지 않는 ID는 같은 404를 반환한다. |
+| `POST /api/notifications/read-all` | 내 미읽음 알림을 읽음 처리하고 새로 처리한 건수, 처리 후 조회한 미읽음 수, 완료 시각을 반환한다. 요청 시작 시 확정한 집합을 대상으로 하자는 제안은 동시 읽음과 신규 알림을 검증해 확정한다. |
+| `GET /api/notifications/stream` | 로그인한 본인의 SSE 채널로 미읽음 변경 신호를 받는다. |
+
+알림 대상은 선택 값이다. 대상이 삭제되거나 현재 권한으로 접근할 수 없어도 알림은 유지하고 사용자에게 접근 불가를 안내한다. 대상 상세는 조회 시점의 권한으로 검사한다.
+
+## 알림 생성·실시간·운영 정책
+
+| 이벤트 | 수신 규칙 |
+| --- | --- |
+| 댓글 등록 | 게시글 작성자에게 보낸다. 자기 댓글은 제외한다. |
+| 대댓글 등록 | 직접 답글을 받은 댓글의 작성자에게 보낸다. 자기 대댓글은 제외한다. |
+| 팔로우·재팔로우 | 팔로우를 받은 사용자에게 보낸다. 재팔로우는 새 이벤트로 처리하고 언팔로우는 제외한다. |
+| 신고 검토 완료 | 신고자에게 완료 사실만 알린다. |
+
+- 같은 이벤트를 다시 받아도 동일 수신자에게 알림은 한 건이다. 생성은 서비스가 처리하는 도메인 이벤트에서 시작한다.
+- SSE의 `UNREAD_COUNT_CHANGED` 신호를 받으면 미읽음 수를 다시 조회한다. 연결이 복구되면 목록과 수를 조회한다. 명세의 연결 유지 주기는 30초이며 화면 전달 이벤트는 저장·재생 없이 처리한다.
+- 읽은 알림은 최초 읽은 날로부터 90일 후 삭제하고 미읽음 알림은 보관한다.
+- 내부 outbox 발행이 처음 실패하면 각 실패 뒤 1분·3분·7분을 기다려 최대 세 번 재시도한다. 최종 실패는 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다. Kafka로 들어오는 이벤트의 소비 실패 처리는 생산자·브로커 계약을 확인한 뒤 결정한다.
+
+## 원본과 조회 모델
+
+| 테이블 | 역할과 제약 |
+| --- | --- |
+| `svc_notification.notification` | 내부 PK는 `id`다. 외부 `notificationId`는 고유한 `uuid`를 사용한다. `recipient_uuid`·`event_id`는 필수이며 조합이 고유하다. 생산자 테이블을 참조하는 FK는 없다. `read_at`은 NULL 허용이며 NULL은 미읽음을 뜻한다. 수신함 인덱스는 `(recipient_uuid, read_at, created_at)`이다. |
+| `svc_notification.outbox` | 내부 이벤트 발행을 위한 트랜잭셔널 outbox다. `event_id`는 고유하며 `occurred_at`과 NULL을 허용하는 `published_at`을 기록한다. 재시도와 수동 처리 상태의 저장 구조는 운영 단계에서 정한다. |
+| `vet_query.q_notification` | 조회용 모델이다. PK는 `notification_uuid`이며 `read_at`이 NULL이면 생성 컬럼 `is_unread`가 1이다. 원본과 조회 모델의 동기화 방식과 사용 시점은 D15에서 결정한다. |
+
+원본 ERD의 `target_type`과 `target_uuid`는 모두 NOT NULL이다. 후속 정책은 두 값이 함께 존재하거나 함께 NULL이 되도록 하는 것으로 합의돼 있다. 대상이 없으면 API는 `target: null`을 반환한다. 실제 마이그레이션과 공통 ERD 정합화는 아래에서 추적한다. [원본 ERD](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/svc_notification.md) · [조회 모델 ERD](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/vet_query.md)
+
+## 남은 결정과 검증
+
+| 항목 | 결정 또는 확인 시점 |
+| --- | --- |
+| D15 | 알림함 단계에서 읽음 경합과 모두 읽음 범위, 정렬의 동시각 처리 기준을 확정한다. 이벤트·SSE 단계에서 이벤트 ID 발급, 조회 모델 동기화, 인증 만료·연결 유지와 구체 이벤트 계약을 확인한다. |
+| D18 | 마이그레이션 전에 필수 값·유일 키·인덱스와 대상 컬럼의 묶음 제약을 대조한다. |
+| Q06·Q24·Q26 | 타인 ID 접근, 내 알림함의 목록·읽음·미읽음 일치, 이벤트별 수신자와 중복 방지, 재팔로우·언팔로우, SSE 재연결·보관·재처리를 각 구현 단계에서 확인한다. |
+
+## 공통 계약 변경 추적
+
+공통 PRD·API·ERD의 수정은 `louie-kury-document`에서 관리한다. 서비스에서 변경 후보를 발견하면 원본 파일과 절, 현재 계약, 제안 변경, 영향받는 서비스와 검증 항목, 팀 합의 상태를 여기에 기록한다. 팀 합의 후 공통 문서 저장소의 별도 PR에 반영하고 그 링크를 여기에 추가한다.
+
+| 원본 문서와 절 | 현재 계약과 반영할 변경 | 영향과 검증 | 합의 및 공통 PR |
+| --- | --- | --- | --- |
+| [원본 ERD의 테이블 및 후속 정책](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/svc_notification.md#모델과-후속-정책의-차이) · [알림 API 요청·응답 모델](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md#요청응답-모델) | 원본 테이블은 대상 두 컬럼에 NOT NULL을 요구한다. 후속 합의에 맞춰 두 컬럼이 모두 값이 있거나 모두 NULL이도록 공통 ERD를 정합화한다. | 알림 저장·마이그레이션과 대상 없는 알림의 API 응답에 영향을 준다. MySQL에서 두 NULL과 두 값의 허용, 한쪽만 NULL인 행의 거부, HTTP에서 `target: null`을 확인한다. | 대상 선택 정책 합의 완료. 마이그레이션 반영과 공통 ERD 정합화 PR은 후속 단계에서 추적한다. |
+
+[개발 워크플로우](WORKFLOW.md) · [README로 돌아가기](../README.md)
