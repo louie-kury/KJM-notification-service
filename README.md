@@ -43,6 +43,44 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
    HTTP 기본 포트는 8080이다. 포트가 사용 중이면 `SERVER_PORT`를 지정하고 확인 URL도 같은 포트로 바꾼다.
 
+## Docker Compose 기동
+
+Docker Compose와 기존 MySQL·Eureka를 준비한다. MySQL에는 [로컬 기동](#로컬-기동) 절차에 따라 별도 개발 스키마와 계정을 준비한다. 연결 주소는 컨테이너에서 접근할 수 있어야 한다.
+
+저장소 루트의 PowerShell에서 Docker 호스트의 IPv4 주소와 사용 가능한 포트를 지정한다. Gateway는 이 주소와 포트로 접속한다. Eureka 주소와 MySQL 접속값은 실행 환경에 맞게 입력한다.
+
+```powershell
+$env:NOTIFICATION_HOST_IP = Read-Host 'Gateway에서 접근할 Docker 호스트 IPv4 주소'
+$env:NOTIFICATION_PORT = '18080'
+$env:EUREKA_SERVER_URL = Read-Host 'Eureka 서버 URL (http://호스트:8761/eureka/)'
+$env:SPRING_DATASOURCE_URL = Read-Host 'MySQL JDBC URL (jdbc:mysql://호스트:3306/스키마)'
+$env:SPRING_DATASOURCE_USERNAME = Read-Host 'MySQL 계정'
+$env:SPRING_DATASOURCE_PASSWORD = [Net.NetworkCredential]::new(
+    '', (Read-Host 'MySQL 비밀번호' -AsSecureString)
+).Password
+try {
+    docker compose config --quiet
+    if ($LASTEXITCODE -ne 0) { throw 'Compose 설정을 확인하세요.' }
+    docker compose up -d --build notification-service
+    if ($LASTEXITCODE -ne 0) { throw '알림 컨테이너 기동에 실패했습니다.' }
+    docker compose ps notification-service
+    docker compose logs --tail 100 notification-service
+} finally {
+    Remove-Item Env:SPRING_DATASOURCE_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+Compose는 Eureka 등록을 켜고 컨테이너와 호스트에서 같은 포트를 사용한다. Gateway 연동 환경에서는 기동 전에 `NOTIFICATION_INTERNAL_TOKEN_SECRET`을 주입한다. 키 준비는 [Eureka 등록과 Gateway 신원](#eureka-등록과-gateway-신원)을 참고한다.
+
+대시보드 또는 아래 명령으로 `NOTIFICATION-SERVICE`의 인스턴스가 `UP`이고 등록 주소·포트가 지정한 값과 일치하는지 확인한다.
+
+```powershell
+$registrationUrl = $env:EUREKA_SERVER_URL.TrimEnd('/') + '/apps/NOTIFICATION-SERVICE'
+curl.exe -fsS -H 'Accept: application/json' $registrationUrl
+```
+
+Gateway가 실행되는 호스트에서 등록 주소와 포트의 `/api/notifications/unread-count`에 직접 요청하면, 인증 정보가 없는 요청은 `401`을 반환해야 한다.
+
 ## 기동 확인
 
 - `local`·`dev` 프로필에서는 [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html)와 [OpenAPI JSON](http://127.0.0.1:8080/v3/api-docs)이 열린다.
