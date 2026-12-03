@@ -4,7 +4,7 @@
 
 ## 내 알림함과 읽음 처리
 
-공통 계약에서 알림 API는 Bearer 액세스 토큰으로 로그인한 본인에게 제공한다. 현재 서비스는 서버가 전달한 `Principal`의 UUID로 수신자를 결정한다. 주체가 없거나 UUID가 유효하지 않으면 `401 UNAUTHORIZED`를 반환한다. 격리 HTTP 테스트는 테스트 코드에서만 주체를 등록하고, 배포 JAR는 실제 인증 연동 전까지 네 API에서 401을 반환한다. Gateway 연동 단계에서 `/notification-service/api/**`를 서비스의 `/api/**`로 연결한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5)
+공통 계약에서 알림 API는 Bearer 액세스 토큰으로 로그인한 본인에게 제공한다. Gateway가 `/notification-service/api/**`를 서비스의 `/api/**`로 연결하면, 알림 서비스는 내부 토큰으로 검증한 `Principal`의 UUID를 수신자로 사용한다. 유효한 내부 신원이 없으면 네 API는 `401 UNAUTHORIZED`를 반환한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
 | 서비스 API | 동작 |
 | --- | --- |
@@ -16,6 +16,12 @@
 알림의 DB 시각은 UTC로 해석하며 API는 UTC 오프셋이 포함된 시각을 반환한다. `GET /api/notifications/stream`은 후속 SSE 단계에서 다룬다.
 
 알림 대상은 선택 값이다. 대상이 삭제되거나 현재 권한으로 접근할 수 없어도 알림은 유지하고 사용자에게 접근 불가를 안내한다. 대상 상세는 조회 시점의 권한으로 검사한다.
+
+## Gateway 내부 신원
+
+- Gateway는 `X-Internal-Token`과 `X-Account-Id`를 각각 하나씩 전달한다. 알림 서비스는 알림 전용 키의 HS256 서명, `iss=gateway`, 유일한 `aud=notification-service`를 확인한다. 문자열 `sub`, `accountId`, `X-Account-Id`는 같은 UUID여야 한다.
+- `iat`와 `exp`는 명시해야 하며 토큰 수명은 최대 60초다. 만료 시각에 도달한 토큰과 발급 시각이 서비스 시계보다 5초 넘게 앞선 토큰은 거부한다. `nbf`가 있으면 해당 시각 이후에 사용한다.
+- Gateway `dev@9187c29`에서 알림 라우트는 주석 처리돼 있고 현재 내부 토큰 발급 코드에는 `iss`와 `aud`가 없다. 실제 Auth 로그인과 Gateway 경유 검증은 Gateway에서 라우트·외부 RS256/JWKS 검증·알림용 내부 토큰 계약을 맞춘 뒤 진행한다. [Gateway 라우트 설정](https://github.com/louie-kury/gateway/blob/9187c29fe0ba8da134b02452deb826833a59316b/src/main/resources/application.yaml) · [Gateway 토큰 코드](https://github.com/louie-kury/gateway/blob/9187c29fe0ba8da134b02452deb826833a59316b/src/main/java/com/example/gateway/security/GatewayTokenCodec.java)
 
 ## 알림 생성·실시간·운영 정책
 
