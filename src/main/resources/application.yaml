@@ -1,0 +1,25 @@
+spring:
+  application:
+    name: notification-service
+  web:
+    resources:
+      add-mappings: false
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: "(local | dev) & !prod"
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
