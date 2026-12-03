@@ -1,5 +1,6 @@
 package com.louiekury.notification;
 
+import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -28,7 +29,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static com.louiekury.notification.InboxMysqlFixture.CREATED_AT;
-import static com.louiekury.notification.InboxTestPrincipalConfiguration.PRINCIPAL_HEADER;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -41,6 +41,8 @@ class InboxHttpIntegrationTest {
     private static final String INBOX = "/api/notifications";
     private static final String COUNT = INBOX + "/unread-count";
     private static final String READ_ALL = INBOX + "/read-all";
+    private static final String ACCOUNT_ID_HEADER = "X-Account-Id";
+    private static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
 
@@ -60,10 +62,12 @@ class InboxHttpIntegrationTest {
             "spring.datasource.url", database.url(),
             "spring.datasource.username", database.user(),
             "spring.datasource.password", database.password(),
-            "spring.datasource.hikari.connection-init-sql", "SET SESSION innodb_lock_wait_timeout = 8"
+            "spring.datasource.hikari.connection-init-sql", "SET SESSION innodb_lock_wait_timeout = 8",
+            "eureka.client.enabled", false,
+            "notification.gateway.internal-token-secret", GatewayTestToken.ENCODED_SECRET
         );
         server = new SpringApplicationBuilder(
-            NotificationApplication.class, InboxTestPrincipalConfiguration.class, InboxMysqlWriteBarrier.class)
+            NotificationApplication.class, InboxMysqlWriteBarrier.class)
             .initializers(context -> context.getEnvironment().getPropertySources()
                 .addFirst(new MapPropertySource("inboxHttpIntegration", settings)))
             .run();
@@ -141,7 +145,7 @@ class InboxHttpIntegrationTest {
     }
 
     @Test
-    @DisplayName("인증 주체가 없거나 UUID가 아니면 네 API 모두 401을 반환한다")
+    @DisplayName("Gateway 신원이 없거나 계정이 UUID가 아니면 네 API 모두 401을 반환한다")
     void refusesUnauthenticatedRequests() {
         String read = readPath(UUID.randomUUID().toString());
         for (String subject : List.of("", "not-a-uuid")) {
@@ -151,6 +155,34 @@ class InboxHttpIntegrationTest {
             send("PATCH", read, principal).assertError(401, "UNAUTHORIZED");
             send("POST", READ_ALL, principal).assertError(401, "UNAUTHORIZED");
         }
+    }
+
+    @Test
+    @DisplayName("토큰 또는 계정 헤더가 누락·중복·불일치하면 같은 401을 반환하고 읽음 상태를 보존한다")
+    void rejectsAmbiguousGatewayIdentityWithoutUpdatingNotification() throws Exception {
+        String id = database.insert(reader, null, CREATED_AT);
+        String path = readPath(id);
+        String token = GatewayTestToken.forAccount(reader);
+        Reply expected = send("PATCH", path, null);
+        expected.assertError(401, "UNAUTHORIZED");
+
+        List<HttpRequest.Builder> requests = List.of(
+            request("PATCH", path).header(ACCOUNT_ID_HEADER, reader),
+            request("PATCH", path).header(INTERNAL_TOKEN_HEADER, token),
+            request("PATCH", path).headers(ACCOUNT_ID_HEADER, other, INTERNAL_TOKEN_HEADER, token),
+            request("PATCH", path).headers(ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, token)
+                .header(ACCOUNT_ID_HEADER, reader),
+            request("PATCH", path).headers(ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, token)
+                .header(INTERNAL_TOKEN_HEADER, token),
+            request("PATCH", path).headers(ACCOUNT_ID_HEADER, reader, "Authorization", "Bearer " + token),
+            request("PATCH", path).header("X-Notification-Test-Principal", reader)
+        );
+        for (HttpRequest.Builder candidate : requests) {
+            Reply actual = sendAsync(candidate).join();
+            actual.assertError(401, "UNAUTHORIZED");
+            assertEquals(expected.body(), actual.body());
+        }
+        assertNull(database.readAt(id));
     }
 
     @Test
@@ -317,14 +349,26 @@ class InboxHttpIntegrationTest {
     }
 
     private static CompletableFuture<Reply> sendAsync(String method, String path, String subject) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(httpOrigin + path))
+        HttpRequest.Builder request = request(method, path);
+        if (subject != null) {
+            request.headers(ACCOUNT_ID_HEADER, subject, INTERNAL_TOKEN_HEADER, GatewayTestToken.forAccount(subject));
+        }
+        return sendAsync(request);
+    }
+
+    private static HttpRequest.Builder request(String method, String path) {
+        return HttpRequest.newBuilder(URI.create(httpOrigin + path))
             .timeout(Duration.ofSeconds(20))
             .method(method, HttpRequest.BodyPublishers.noBody());
-        if (subject != null) {
-            request.header(PRINCIPAL_HEADER, subject);
-        }
+    }
+
+    private static CompletableFuture<Reply> sendAsync(HttpRequest.Builder request) {
         return CLIENT.sendAsync(request.build(), HttpResponse.BodyHandlers.ofString())
-            .thenApply(response -> new Reply(response.statusCode(), JSON.readTree(response.body())));
+            .thenApply(response -> new Reply(
+                response.statusCode(),
+                JSON.readTree(response.body()),
+                response.headers().firstValue("WWW-Authenticate").orElse(null)
+            ));
     }
 
     private static Reply send(String method, String path, String subject) {
@@ -353,7 +397,7 @@ class InboxHttpIntegrationTest {
         }
     }
 
-    private record Reply(int status, JsonNode body) {
+    private record Reply(int status, JsonNode body, String authenticationChallenge) {
 
         JsonNode success() {
             assertEquals(200, status, body::toString);
@@ -366,6 +410,9 @@ class InboxHttpIntegrationTest {
             assertFields(body, "code", "message");
             assertEquals(error, body.path("code").asString());
             assertFalse(body.path("message").asString().isBlank());
+            if (code == 401) {
+                assertEquals("Bearer", authenticationChallenge);
+            }
         }
     }
 }

@@ -4,7 +4,7 @@
 
 ## 현재 단계
 
-3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 실제 로그인·Gateway 연동과 이벤트 기반 알림 생성은 후속 단계다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [API와 읽음 처리](docs/notification.md#내-알림함과-읽음-처리)
+3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. 실제 Auth 로그인과 Gateway 경유 검증은 Gateway 설정이 준비되면 진행한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
 ## 로컬 기동
 
@@ -57,6 +57,23 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
 - 프로필을 지정하지 않거나 `prod`를 사용하면 Swagger UI와 OpenAPI 경로에서 404가 나와야 한다. `local,prod` 또는 `dev,prod`로도 같은 결과를 확인한다.
 
+## Eureka 등록과 Gateway 신원
+
+1. 격리 Eureka 서버를 기동한다. 위 로컬 기동 절차의 `bootRun` 실행 전에 다음 설정을 추가한다. Eureka 등록은 기본 비활성이며, 로컬 Eureka 주소가 다르면 URL을 바꾼다. Gateway가 접속할 수 있는 알림 서비스 주소를 사용한다.
+
+   ```powershell
+   $env:NOTIFICATION_EUREKA_ENABLED = 'true'
+   $env:EUREKA_SERVER_URL = 'http://127.0.0.1:8761/eureka/'
+   ```
+
+2. 앱이 기동한 뒤 레지스트리에서 `NOTIFICATION-SERVICE`의 인스턴스 상태가 `UP`인지 확인한다.
+
+   ```powershell
+   curl.exe -fsS -H 'Accept: application/json' http://127.0.0.1:8761/eureka/apps/NOTIFICATION-SERVICE
+   ```
+
+3. Gateway 연동 환경에서는 Gateway가 알림 서비스용 서명에 사용하는 32바이트 키를 Base64로 인코딩해 `NOTIFICATION_INTERNAL_TOKEN_SECRET`으로 주입한다. 키가 비어 있으면 알림함 API는 `401 UNAUTHORIZED`를 반환하며, 설정한 키가 유효하지 않으면 앱 기동이 실패한다. [내부 신원 수신 계약](docs/notification.md#gateway-내부-신원)
+
 ## 알림함 통합 테스트
 
 1. 격리된 로컬 MySQL 8.4.13에 `notification_test_inbox`처럼 이름이 `notification_test_`로 시작하는 전용 빈 DB를 준비한다. 테스트 계정에 해당 DB의 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `INDEX` 권한을 부여한다. 읽음 경합을 확인하려면 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 `SELECT` 권한도 필요하다.
@@ -75,7 +92,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    }
    ```
 
-`NOTIFICATION_TEST_JDBC_URL`을 지정하면 통합 테스트가 V1을 적용하고 루프백 HTTP 서버에 테스트 전용 인증 주체를 등록한다. 두 계정 격리, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다. 일반 앱의 알림함 API는 실제 로그인 연동 전까지 401을 반환한다.
+`NOTIFICATION_TEST_JDBC_URL`을 지정하면 통합 테스트가 V1을 적용하고 루프백 HTTP 서버에 테스트 키로 서명한 JWT를 보낸다. 서비스의 내부 신원 검증을 거쳐 두 계정 격리, 유효하지 않은 신원에 대한 401, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다.
 
 `NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛰고 기본 `check`는 단위·회귀 테스트만 실행한다.
 
