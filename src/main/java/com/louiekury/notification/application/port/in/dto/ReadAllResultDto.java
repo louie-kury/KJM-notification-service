@@ -2,6 +2,9 @@ package com.louiekury.notification.application.port.in.dto;
 
 import java.time.OffsetDateTime;
 
+import lombok.Getter;
+
+@Getter
 public final class ReadAllResultDto {
 
     private final long readCount;
@@ -12,17 +15,5 @@ public final class ReadAllResultDto {
         this.readCount = readCount;
         this.unreadCount = unreadCount;
         this.processedAt = processedAt;
-    }
-
-    public long getReadCount() {
-        return readCount;
-    }
-
-    public long getUnreadCount() {
-        return unreadCount;
-    }
-
-    public OffsetDateTime getProcessedAt() {
-        return processedAt;
     }
 }

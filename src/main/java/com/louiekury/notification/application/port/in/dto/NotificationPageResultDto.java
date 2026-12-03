@@ -2,6 +2,9 @@ package com.louiekury.notification.application.port.in.dto;
 
 import java.util.List;
 
+import lombok.Getter;
+
+@Getter
 public final class NotificationPageResultDto {
 
     private final List<NotificationResultDto> content;
@@ -15,22 +18,6 @@ public final class NotificationPageResultDto {
         this.page = page;
         this.size = size;
         this.totalElements = totalElements;
-    }
-
-    public List<NotificationResultDto> getContent() {
-        return content;
-    }
-
-    public int getPage() {
-        return page;
-    }
-
-    public int getSize() {
-        return size;
-    }
-
-    public long getTotalElements() {
-        return totalElements;
     }
 
     public long getTotalPages() {

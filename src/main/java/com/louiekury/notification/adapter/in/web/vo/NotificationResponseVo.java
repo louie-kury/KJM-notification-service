@@ -1,5 +1,8 @@
 package com.louiekury.notification.adapter.in.web.vo;
 
+import lombok.Getter;
+
+@Getter
 public final class NotificationResponseVo {
 
     private final String notificationId;
@@ -19,33 +22,5 @@ public final class NotificationResponseVo {
         this.read = read;
         this.readAt = readAt;
         this.target = target;
-    }
-
-    public String getNotificationId() {
-        return notificationId;
-    }
-
-    public String getType() {
-        return type;
-    }
-
-    public String getContent() {
-        return content;
-    }
-
-    public String getCreatedAt() {
-        return createdAt;
-    }
-
-    public boolean isRead() {
-        return read;
-    }
-
-    public String getReadAt() {
-        return readAt;
-    }
-
-    public NotificationTargetVo getTarget() {
-        return target;
     }
 }

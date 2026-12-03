@@ -1,5 +1,8 @@
 package com.louiekury.notification.adapter.in.web.vo;
 
+import lombok.Getter;
+
+@Getter
 public final class ReadAllResponseVo {
 
     private final long readCount;
@@ -10,17 +13,5 @@ public final class ReadAllResponseVo {
         this.readCount = readCount;
         this.unreadCount = unreadCount;
         this.processedAt = processedAt;
-    }
-
-    public long getReadCount() {
-        return readCount;
-    }
-
-    public long getUnreadCount() {
-        return unreadCount;
-    }
-
-    public String getProcessedAt() {
-        return processedAt;
     }
 }

@@ -2,6 +2,10 @@ package com.louiekury.notification.adapter.in.web.vo;
 
 import java.util.List;
 
+import lombok.AccessLevel;
+import lombok.Getter;
+
+@Getter
 public final class NotificationPageResponseVo {
 
     private final List<NotificationResponseVo> content;
@@ -9,6 +13,7 @@ public final class NotificationPageResponseVo {
     private final int size;
     private final long totalElements;
     private final long totalPages;
+    @Getter(AccessLevel.NONE)
     private final boolean hasNext;
 
     public NotificationPageResponseVo(List<NotificationResponseVo> content, int page, int size, long totalElements,
@@ -19,26 +24,6 @@ public final class NotificationPageResponseVo {
         this.totalElements = totalElements;
         this.totalPages = totalPages;
         this.hasNext = hasNext;
-    }
-
-    public List<NotificationResponseVo> getContent() {
-        return content;
-    }
-
-    public int getPage() {
-        return page;
-    }
-
-    public int getSize() {
-        return size;
-    }
-
-    public long getTotalElements() {
-        return totalElements;
-    }
-
-    public long getTotalPages() {
-        return totalPages;
     }
 
     public boolean getHasNext() {

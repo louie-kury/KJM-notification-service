@@ -2,6 +2,9 @@ package com.louiekury.notification.application.port.in.dto;
 
 import java.time.OffsetDateTime;
 
+import lombok.Getter;
+
+@Getter
 public final class NotificationResultDto {
 
     private final String notificationId;
@@ -22,33 +25,5 @@ public final class NotificationResultDto {
         this.readAt = readAt;
         this.targetType = targetType;
         this.targetId = targetId;
-    }
-
-    public String getNotificationId() {
-        return notificationId;
-    }
-
-    public String getType() {
-        return type;
-    }
-
-    public String getContent() {
-        return content;
-    }
-
-    public OffsetDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public OffsetDateTime getReadAt() {
-        return readAt;
-    }
-
-    public String getTargetType() {
-        return targetType;
-    }
-
-    public String getTargetId() {
-        return targetId;
     }
 }
