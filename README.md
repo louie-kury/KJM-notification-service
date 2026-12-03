@@ -1,10 +1,10 @@
 # KJM-notification-service
 
-로그인한 사용자의 알림함을 제공하는 서비스다. 댓글·대댓글·팔로우·신고 검토 완료 이벤트에서 수신자를 정해 알림을 생성한다. 사용자는 자신의 알림과 미읽음 수를 조회하고 읽음 처리한다. 서비스 ID와 Eureka 등록명은 `notification-service`다.
+사용자가 자신의 알림과 미읽음 수를 조회하고 읽음 처리하는 서비스다. 서비스 ID와 Eureka 등록명은 `notification-service`다.
 
 ## 현재 단계
 
-2단계에서 `notification-service`의 로컬 기동 기반을 구성한다. Flyway V1은 알림 테이블 `notification`, 수신함 인덱스, 알림 UUID와 수신자·이벤트 유일 키를 만든다. 이동 대상의 타입·UUID는 두 값이 함께 있거나 함께 비어 있어야 한다. 알림 API와 outbox는 후속 단계에서 구현한다. [로컬 기동 이슈 #3](https://github.com/louie-kury/KJM-notification-service/issues/3) · [선행 문서 PR #2](https://github.com/louie-kury/KJM-notification-service/pull/2)
+3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 실제 로그인·Gateway 연동과 이벤트 기반 알림 생성은 후속 단계다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [API와 읽음 처리](docs/notification.md#내-알림함과-읽음-처리)
 
 ## 로컬 기동
 
@@ -56,6 +56,28 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
   ```
 
 - 프로필을 지정하지 않거나 `prod`를 사용하면 Swagger UI와 OpenAPI 경로에서 404가 나와야 한다. `local,prod` 또는 `dev,prod`로도 같은 결과를 확인한다.
+
+## 알림함 통합 테스트
+
+1. 격리된 로컬 MySQL 8.4.13에 `notification_test_inbox`처럼 이름이 `notification_test_`로 시작하는 전용 빈 DB를 준비한다. 테스트 계정에 해당 DB의 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `INDEX` 권한을 부여한다. 읽음 경합을 확인하려면 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 `SELECT` 권한도 필요하다.
+2. PowerShell에서 테스트 환경 변수를 지정하고 실행한다. DB명·포트·계정은 준비한 환경에 맞춘다.
+
+   ```powershell
+   $env:NOTIFICATION_TEST_JDBC_URL = 'jdbc:mysql://127.0.0.1:3306/notification_test_inbox'
+   $env:NOTIFICATION_TEST_DB_USER = 'notification_test'
+   $env:NOTIFICATION_TEST_DB_PASSWORD = [Net.NetworkCredential]::new(
+       '', (Read-Host '테스트 MySQL 비밀번호' -AsSecureString)
+   ).Password
+   try {
+       .\gradlew.bat --no-daemon clean check bootJar
+   } finally {
+       Remove-Item Env:NOTIFICATION_TEST_DB_PASSWORD -ErrorAction SilentlyContinue
+   }
+   ```
+
+`NOTIFICATION_TEST_JDBC_URL`을 지정하면 통합 테스트가 V1을 적용하고 루프백 HTTP 서버에 테스트 전용 인증 주체를 등록한다. 두 계정 격리, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다. 일반 앱의 알림함 API는 실제 로그인 연동 전까지 401을 반환한다.
+
+`NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛰고 기본 `check`는 단위·회귀 테스트만 실행한다.
 
 ## 개발 문서
 
