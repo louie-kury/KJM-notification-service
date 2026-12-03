@@ -59,6 +59,24 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
 ## Eureka 등록과 Gateway 신원
 
+### IDE에서 실행
+
+1. IDE 실행 구성에서 JDK 17과 메인 클래스 `com.louiekury.notification.NotificationApplication`을 선택한다.
+2. 아래 실행 환경 변수를 설정한다. MySQL의 스키마와 계정은 [로컬 기동](#로컬-기동)의 전용 개발 DB 준비 절차를 따른다. 비밀번호는 개인 실행 환경에서 입력한다.
+
+   | 변수 | 설정값 |
+   | --- | --- |
+   | `SPRING_PROFILES_ACTIVE` | `local` |
+   | `SPRING_DATASOURCE_URL` | 격리된 개발 MySQL의 JDBC 주소 |
+   | `SPRING_DATASOURCE_USERNAME` | 개발 DB 전용 계정 |
+   | `SPRING_DATASOURCE_PASSWORD` | 개발 DB 계정 비밀번호 |
+   | `NOTIFICATION_EUREKA_ENABLED` | `true` |
+   | `EUREKA_SERVER_URL` | 개발 Eureka의 `/eureka/` 경로까지 포함한 주소 |
+
+3. 실행한 뒤 Eureka 대시보드에서 `NOTIFICATION-SERVICE` 인스턴스가 `UP`인지 확인한다. Gateway 경유까지 검증할 때는 Gateway가 도달할 수 있는 호스트 주소를 `EUREKA_INSTANCE_HOSTNAME`으로 등록하고, 그 호스트에서 접근 가능한 인터페이스와 포트를 `SERVER_ADDRESS`와 `SERVER_PORT`로 설정한다. Eureka 등록과 실제 Auth 로그인·Gateway 경유 요청은 각각 확인한다.
+
+### PowerShell에서 실행
+
 1. 격리 Eureka 서버를 기동한다. 위 로컬 기동 절차의 `bootRun` 실행 전에 다음 설정을 추가한다. Eureka 등록은 기본 비활성이며, 로컬 Eureka 주소가 다르면 URL을 바꾼다. Gateway가 접속할 수 있는 알림 서비스 주소를 사용한다.
 
    ```powershell
