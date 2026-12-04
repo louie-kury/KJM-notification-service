@@ -26,7 +26,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    .\gradlew.bat check bootJar
    ```
 
-3. 같은 PowerShell에서 DB 환경 변수와 프로필을 지정하고 기동한다. 비밀번호는 프롬프트에서 입력한다.
+3. DB 접속값은 [로컬 환경 파일](#로컬-환경-파일)이나 OS 환경 변수로 제공한다. OS 환경 변수를 사용할 때는 같은 PowerShell에서 아래처럼 설정하고 비밀번호를 프롬프트에서 입력한다.
 
    ```powershell
    $env:SPRING_DATASOURCE_URL = 'jdbc:mysql://127.0.0.1:3306/svc_notification'
@@ -44,6 +44,22 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    ```
 
    HTTP 기본 포트는 8080이다. 포트가 사용 중이면 `SERVER_PORT`를 지정하고 확인 URL도 같은 포트로 바꾼다.
+
+### 로컬 환경 파일
+
+1. `gradlew.bat`가 있는 저장소 루트에 `.env`를 만들고 격리된 알림 개발 스키마의 접속값을 적는다. Flyway는 JDBC URL에 지정한 스키마에 알림 테이블을 적용한다. 아래 예시 값을 자신의 로컬 설정으로 바꾼다.
+
+   ```properties
+   SPRING_DATASOURCE_URL=jdbc:mysql://127.0.0.1:3306/svc_notification
+   SPRING_DATASOURCE_USERNAME=example_local_user
+   SPRING_DATASOURCE_PASSWORD=example-local-password
+   ```
+
+2. PowerShell에서는 저장소 루트에서 `.\gradlew.bat bootRun`을 실행한다. IDE에서는 메인 클래스 `com.louiekury.notification.NotificationApplication`을 선택하고 실행 구성의 `Working directory`를 저장소 루트로 지정한다.
+
+프로필을 지정하지 않은 기본 실행과 `local`·`dev`에서 파일을 자동으로 읽는다. Swagger가 필요하면 실행 환경에 `SPRING_PROFILES_ACTIVE=local` 또는 `dev`를 지정한다. `prod`가 활성화되면 `local`이나 `dev`를 함께 지정해도 파일을 읽지 않는다. 같은 키가 OS 환경 변수에 있으면 OS 값이 우선하며, 파일이 없어도 위 환경 변수 방식으로 실행할 수 있다.
+
+파일은 UTF-8로 저장하고 Java Properties의 `KEY=VALUE` 형식으로 작성한다. `export` 없이 입력하고 Bash·Compose의 보간 문법과 구분한다. 값에 따옴표를 넣으면 따옴표까지 값의 일부가 된다. 백슬래시를 값에 넣으려면 `\\`로 적는다. Git은 루트 `.env`와 `.env-dev` 같은 프로필별 변형 파일을 무시한다. 실제 접속값이 담긴 파일은 개인 환경에 두고 커밋하지 않는다.
 
 ## 기동 확인
 
@@ -64,7 +80,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 ### IDE에서 실행
 
 1. IDE 실행 구성에서 JDK 17과 메인 클래스 `com.louiekury.notification.NotificationApplication`을 선택한다.
-2. 아래 실행 환경 변수를 설정한다. MySQL의 스키마와 계정은 [로컬 기동](#로컬-기동)의 전용 개발 DB 준비 절차를 따른다. 비밀번호는 개인 실행 환경에서 입력한다.
+2. 아래 실행 환경 변수를 설정한다. MySQL의 스키마와 계정은 [로컬 기동](#로컬-기동)의 전용 개발 DB 준비 절차를 따른다. DB 접속값을 [로컬 환경 파일](#로컬-환경-파일)로 제공한다면 IDE의 작업 디렉터리를 저장소 루트로 지정한다. 실제 비밀번호는 개인 실행 환경에서 입력한다.
 
    | 변수 | 설정값 |
    | --- | --- |

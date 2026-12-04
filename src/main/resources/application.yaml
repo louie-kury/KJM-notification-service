@@ -52,3 +52,15 @@ springdoc:
     enabled: true
   swagger-ui:
     enabled: true
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: "(default | local | dev) & !prod"
+    import: "optional:file:./.env[extension=.properties][encoding=UTF-8]"
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:}
+    username: ${SPRING_DATASOURCE_USERNAME:}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
