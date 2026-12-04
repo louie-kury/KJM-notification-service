@@ -4,6 +4,20 @@ spring:
   web:
     resources:
       add-mappings: false
+  kafka:
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        allow.auto.create.topics: false
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+    listener:
+      ack-mode: manual_immediate
 
 eureka:
   client:
@@ -15,6 +29,10 @@ eureka:
 notification:
   gateway:
     internal-token-secret: ${NOTIFICATION_INTERNAL_TOKEN_SECRET:}
+  kafka:
+    enabled: ${NOTIFICATION_KAFKA_ENABLED:false}
+    topic: ${NOTIFICATION_KAFKA_TOPIC:community.comment-created.v1}
+    group-id: ${NOTIFICATION_KAFKA_GROUP_ID:notification-comment-created-v1}
 
 springdoc:
   api-docs:

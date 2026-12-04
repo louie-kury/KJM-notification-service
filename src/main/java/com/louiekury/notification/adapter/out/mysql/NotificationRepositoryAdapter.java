@@ -9,21 +9,53 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.louiekury.notification.application.port.in.dto.NotificationResultDto;
+import com.louiekury.notification.application.port.out.CommentNotificationWritePort;
 import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 
 @Repository
-public class NotificationRepositoryAdapter implements NotificationRepositoryPort {
+public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort {
 
     private final NamedParameterJdbcTemplate jdbc;
 
     public NotificationRepositoryAdapter(NamedParameterJdbcTemplate jdbc) {
         this.jdbc = jdbc;
+    }
+
+    @Override
+    public boolean insertCommentNotification(
+            UUID notificationId, UUID recipientId, UUID actorId, UUID eventId, UUID postId, LocalDateTime createdAt) {
+        var parameters = params(recipientId).addValue("notificationId", notificationId.toString())
+                .addValue("actorId", actorId.toString()).addValue("eventId", eventId.toString())
+                .addValue("postId", postId.toString()).addValue("createdAt", createdAt);
+        try {
+            jdbc.update("""
+                    INSERT INTO notification (
+                        uuid, recipient_uuid, actor_uuid, event_id, type, title, content,
+                        target_type, target_uuid, read_at, created_at
+                    ) VALUES (
+                        :notificationId, :recipientId, :actorId, :eventId, 'COMMENT', '새 댓글',
+                        '게시글에 새 댓글이 달렸습니다.', 'POST', :postId, NULL, :createdAt
+                    )
+                    """, parameters);
+            return true;
+        } catch (DuplicateKeyException exception) {
+            // A locking read checks the current row even if the transaction has an older snapshot.
+            if (!jdbc.queryForList("""
+                    SELECT 1 FROM notification
+                    WHERE recipient_uuid = :recipientId AND event_id = :eventId
+                    FOR SHARE
+                    """, parameters, Integer.class).isEmpty()) {
+                return false;
+            }
+            throw exception;
+        }
     }
 
     @Override
