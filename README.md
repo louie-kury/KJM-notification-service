@@ -96,7 +96,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
 ## 팀 개발 서버 기동
 
-팀 공용 Compose의 `notification-service`는 `benefried/notification-service:latest` 이미지를 사용한다. 배포할 커밋을 체크아웃한 뒤 JDK 17로 실행 JAR를 빌드한다. Dockerfile은 이 JAR를 Spring Boot 레이어로 나눠 이미지에 담는다.
+팀 공용 Compose는 읽기 전용 배포 기준이다. 기존 이미지 태그와 환경변수에 알림 앱을 맞춘다. 배포할 커밋을 체크아웃한 뒤 JDK 17로 실행 JAR를 빌드한다. Dockerfile은 이 JAR를 Spring Boot 레이어로 나눠 이미지에 담는다.
 
 ```powershell
 $revision = git rev-parse HEAD
@@ -105,22 +105,19 @@ if ($LASTEXITCODE -ne 0) { throw 'bootJar failed' }
 docker build --label "org.opencontainers.image.revision=$revision" -t "benefried/notification-service:$revision" .
 ```
 
-팀 레지스트리에 게시할 권한이 있는 담당자가 동일 이미지에 커밋 태그와 `latest`를 게시한다. 서버에서 사용한 이미지의 커밋 또는 다이제스트를 기록한다.
+이미지 게시가 승인되면 레지스트리 담당자가 동일 이미지에 커밋 태그와 기존 Compose가 참조하는 태그를 게시한다. 서버에서 사용한 이미지의 커밋 또는 다이제스트를 기록한다.
 
-팀 Compose가 개발 MySQL의 `svc_notification` 접속값을 `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME`, `SPRING_DATASOURCE_PASSWORD`로 전달한다. Eureka 등록은 `NOTIFICATION_EUREKA_ENABLED=true`로 켜고, 레지스트리는 `http://eureka:8761/eureka/`, 등록 호스트는 `notification-service`를 사용한다. 접속 비밀값은 팀 실행 환경에 주입한다. Kafka 소비와 실제 로그인 검증은 후속 단계다.
+기존 배포 설정에서 알림 서비스 정의가 활성 상태인지, MySQL URL이 `svc_notification`을 가리키는지, 등록 호스트와 포트가 같은 네트워크에서 접근 가능한지 읽기 전용으로 대조한다. 현재 노트북 사본의 알림 정의는 주석 상태이고 MySQL URL은 `svc_identity`를 가리킨다. 이 사본으로 팀 Compose 기동과 알림 개발 DB 검증은 차단 상태다. 실제 팀 개발 서버의 현재 설정과 알림 앱의 환경변수 호환은 확인이 필요하다.
 
 Gateway Swagger는 Eureka에 등록된 알림 서비스의 `/api/docs`를 `/notification-service/api/docs`로 제공한다. 개발 Compose에서는 Spring 프로필과 Swagger 환경변수 없이 문서를 읽을 수 있다. Gateway Swagger의 `Authorize`에는 Auth 액세스 토큰을 입력한다. 알림 서비스는 Gateway가 전달한 내부 신원으로 요청을 검증한다.
 
-팀 개발 서버의 공용 Compose 경로에서 MySQL과 Eureka가 준비된 상태로 실행한다.
+팀 개발 서버의 기존 Compose를 검증할 때는 서비스 정의와 설정을 읽기 전용으로 확인한다. 현재 실행 중인 알림 컨테이너가 있으면 상태를 조회한다.
 
 ```powershell
 docker compose config --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Compose configuration failed' }
-docker compose pull notification-service
-if ($LASTEXITCODE -ne 0) { throw 'Notification image pull failed' }
-docker compose up -d --no-deps notification-service
-if ($LASTEXITCODE -ne 0) { throw 'Notification service startup failed' }
-docker compose ps notification-service
+docker compose config --services
+docker compose ps
 ```
 
 - 개발 MySQL에서 Flyway V1 성공 이력과 `notification` 테이블을 확인한다. [확인 쿼리](#기동-확인)
