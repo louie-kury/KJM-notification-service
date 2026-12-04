@@ -17,13 +17,18 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.aopalliance.intercept.MethodInterceptor;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.AlterConfigOp;
 import org.apache.kafka.clients.admin.ConfigEntry;
 import org.apache.kafka.clients.admin.NewTopic;
 import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.consumer.CommitFailedException;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
@@ -37,10 +42,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.slf4j.LoggerFactory;
+import org.springframework.aop.framework.ProxyFactory;
+import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.support.KafkaHeaders;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -122,6 +130,37 @@ class CommentKafkaMysqlIntegrationTest {
         var duplicate = send(event.post(), event.json(1));
         assertTrue(duplicate.offset() > first.offset());
         awaitCommit(duplicate);
+        var persisted = onlyNotification(event);
+        assertEquals(original.id(), persisted.id());
+        assertEquals(READ_AT, persisted.readAt());
+    }
+
+    @Test
+    @DisplayName("첫 저장 후 오프셋 커밋이 계속 실패해도 같은 레코드를 다시 처리해 알림 한 건을 보존한다")
+    void preservesNotificationWhenOffsetCommitFailsAfterSave() throws Exception {
+        CommitFailures failures = new CommitFailures(input);
+        start(1_048_588, failures);
+        Event event = event(false);
+
+        var sent = send(event.post(), event.json(1));
+        assertEquals(0L, sent.offset());
+        Notification original;
+        try {
+            assertTrue(failures.firstCommit.await(WAIT.toMillis(), TimeUnit.MILLISECONDS),
+                "The first offset commit was not attempted");
+            original = onlyNotification(event);
+            assertEquals(event.recipient(), original.recipient());
+            assertNull(original.readAt());
+            assertNotProcessed(sent);
+            setRead(original.id());
+        } finally {
+            failures.releaseFirstCommit.countDown();
+        }
+
+        awaitCommit(sent);
+        assertEquals(5, failures.attempts.get(), "Expected four failed commits before the successful commit");
+        assertEquals(sent.offset() + 1, committedOffset());
+        assertEquals(0L, dltEndOffset());
         var persisted = onlyNotification(event);
         assertEquals(original.id(), persisted.id());
         assertEquals(READ_AT, persisted.readAt());
@@ -220,7 +259,7 @@ class CommentKafkaMysqlIntegrationTest {
         }
     }
 
-    private void start(int dltMaximumBytes) throws Exception {
+    private void start(int dltMaximumBytes, BeanPostProcessor... postProcessors) throws Exception {
         bootstrap = System.getenv("NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS");
         if (!bootstrap.matches("127\\.0\\.0\\.1:[0-9]+")) {
             throw new IllegalArgumentException("Use a dedicated loopback Kafka broker at 127.0.0.1");
@@ -251,8 +290,13 @@ class CommentKafkaMysqlIntegrationTest {
             Map.entry("eureka.client.enabled", false));
         application = new SpringApplicationBuilder(NotificationApplication.class)
             .web(WebApplicationType.NONE)
-            .initializers(context -> context.getEnvironment().getPropertySources()
-                .addFirst(new MapPropertySource("commentKafkaMysqlIntegration", settings)))
+            .initializers(context -> {
+                context.getEnvironment().getPropertySources()
+                    .addFirst(new MapPropertySource("commentKafkaMysqlIntegration", settings));
+                for (BeanPostProcessor processor : postProcessors) {
+                    context.getBeanFactory().addBeanPostProcessor(processor);
+                }
+            })
             .run();
     }
 
@@ -403,7 +447,85 @@ class CommentKafkaMysqlIntegrationTest {
         boolean test() throws Exception;
     }
 
-    private record Event(String id, String post, String comment, String actor, String recipient) {
+    private static final class CommitFailures implements BeanPostProcessor {
+        private final TopicPartition partition;
+        private final AtomicInteger attempts = new AtomicInteger();
+        private final CountDownLatch firstCommit = new CountDownLatch(1);
+        private final CountDownLatch releaseFirstCommit = new CountDownLatch(1);
+
+        private CommitFailures(TopicPartition partition) {
+            this.partition = partition;
+        }
+
+        @Override
+        public Object postProcessAfterInitialization(Object bean, String beanName) {
+            if (bean instanceof DefaultKafkaConsumerFactory<?, ?> factory) {
+                factory.addPostProcessor(this::wrapConsumer);
+            }
+            return bean;
+        }
+
+        @SuppressWarnings("unchecked")
+        private <K, V> Consumer<K, V> wrapConsumer(Consumer<K, V> consumer) {
+            ProxyFactory proxy = new ProxyFactory(consumer);
+            proxy.addAdvice((MethodInterceptor) invocation -> {
+                if (invocation.getMethod().getName().equals("commitSync")
+                    && invocation.getArguments().length > 0
+                    && invocation.getArguments()[0] instanceof Map<?, ?> offsets
+                    && offsets.get(partition) instanceof OffsetAndMetadata offset
+                    && offset.offset() == 1L) {
+                    int attempt = attempts.incrementAndGet();
+                    if (attempt == 1) {
+                        firstCommit.countDown();
+                        if (!releaseFirstCommit.await(WAIT.toMillis(), TimeUnit.MILLISECONDS)) {
+                            throw new IllegalStateException("The test did not release the first commit");
+                        }
+                    }
+                    if (attempt <= 4) {
+                        throw new CommitFailedException("Injected offset commit failure");
+                    }
+                }
+                return invocation.proceed();
+            });
+            return (Consumer<K, V>) proxy.getProxy();
+        }
+    }
+
+    private static final class Event {
+        private final String id;
+        private final String post;
+        private final String comment;
+        private final String actor;
+        private final String recipient;
+
+        private Event(String id, String post, String comment, String actor, String recipient) {
+            this.id = id;
+            this.post = post;
+            this.comment = comment;
+            this.actor = actor;
+            this.recipient = recipient;
+        }
+
+        private String id() {
+            return id;
+        }
+
+        private String post() {
+            return post;
+        }
+
+        private String comment() {
+            return comment;
+        }
+
+        private String actor() {
+            return actor;
+        }
+
+        private String recipient() {
+            return recipient;
+        }
+
         String json(int version) {
             return """
                 {
@@ -416,10 +538,56 @@ class CommentKafkaMysqlIntegrationTest {
                   "commentAuthorUuid": "%s",
                   "postAuthorUuid": "%s"
                 }
-                """.formatted(version, id, post, comment, actor, recipient);
+                """.formatted(version, id(), post(), comment(), actor(), recipient());
         }
     }
 
-    private record Notification(String id, String recipient, String actor, String type,
-                                String targetType, String target, LocalDateTime readAt) {}
+    private static final class Notification {
+        private final String id;
+        private final String recipient;
+        private final String actor;
+        private final String type;
+        private final String targetType;
+        private final String target;
+        private final LocalDateTime readAt;
+
+        private Notification(String id, String recipient, String actor, String type, String targetType,
+                             String target, LocalDateTime readAt) {
+            this.id = id;
+            this.recipient = recipient;
+            this.actor = actor;
+            this.type = type;
+            this.targetType = targetType;
+            this.target = target;
+            this.readAt = readAt;
+        }
+
+        private String id() {
+            return id;
+        }
+
+        private String recipient() {
+            return recipient;
+        }
+
+        private String actor() {
+            return actor;
+        }
+
+        private String type() {
+            return type;
+        }
+
+        private String targetType() {
+            return targetType;
+        }
+
+        private String target() {
+            return target;
+        }
+
+        private LocalDateTime readAt() {
+            return readAt;
+        }
+    }
 }
