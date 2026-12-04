@@ -1,5 +1,6 @@
 package com.louiekury.notification;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,7 +17,7 @@ class SwaggerProfileTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"local", "dev"})
-    void servesSwaggerOnlyInDevelopmentProfiles(String profile) {
+    void enablesStandaloneSwaggerUiInDevelopmentProfiles(String profile) {
         ConfigurableEnvironment environment = loadConfiguration(profile);
 
         assertTrue(environment.getRequiredProperty("springdoc.swagger-ui.enabled", Boolean.class));
@@ -24,8 +25,12 @@ class SwaggerProfileTest {
     }
 
     @Test
-    void disablesSwaggerWhenNoProfileIsActive() {
-        assertSwaggerDisabled(loadConfiguration());
+    void enablesGatewayOpenApiWithoutAnActiveProfile() {
+        ConfigurableEnvironment environment = loadConfiguration();
+
+        assertTrue(environment.getRequiredProperty("springdoc.api-docs.enabled", Boolean.class));
+        assertEquals("/api/docs", environment.getRequiredProperty("springdoc.api-docs.path"));
+        assertFalse(environment.getRequiredProperty("springdoc.swagger-ui.enabled", Boolean.class));
     }
 
     @ParameterizedTest
