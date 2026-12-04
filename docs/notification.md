@@ -35,7 +35,40 @@
 - 같은 이벤트를 다시 받아도 동일 수신자에게 알림은 한 건이다. 생성은 서비스가 처리하는 도메인 이벤트에서 시작한다.
 - SSE의 `UNREAD_COUNT_CHANGED` 신호를 받으면 미읽음 수를 다시 조회한다. 연결이 복구되면 목록과 수를 조회한다. 명세의 연결 유지 주기는 30초이며 화면 전달 이벤트는 저장·재생 없이 처리한다.
 - 읽은 알림은 최초 읽은 날로부터 90일 후 삭제하고 미읽음 알림은 보관한다.
-- 내부 outbox 발행이 처음 실패하면 각 실패 뒤 1분·3분·7분을 기다려 최대 세 번 재시도한다. 최종 실패는 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다. Kafka로 들어오는 이벤트의 소비 실패 처리는 생산자·브로커 계약을 확인한 뒤 결정한다.
+- 내부 outbox 발행이 처음 실패하면 각 실패 뒤 1분·3분·7분을 기다려 최대 세 번 재시도한다. 최종 실패는 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다. 이 정책은 알림 서비스 내부 이벤트 발행에 적용한다.
+
+## Kafka 댓글 등록 이벤트
+
+- 원본 토픽은 `community.comment-created.v1`이고 실패 토픽은 `community.comment-created.v1.dlt`다. 격리 환경은 별도 토픽과 그룹을 설정한다. Kafka 키는 본문의 `postUuid`와 동일한 소문자 표준 UUID 문자열이다. 키와 JSON 본문은 UTF-8이다.
+- 댓글 서비스는 최상위 댓글의 저장이 끝난 뒤 발행하며 생산자가 한 번 발급한 `eventId`와 같은 데이터를 재발행에 사용한다. 게시글 작성자는 게시글 상세 응답의 `data.author.memberId`에서 가져온다. 팀 댓글 서비스의 실제 발행 연동과 공유 브로커 적용은 별도 확인 범위다. [게시글 상세 API](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036312b0cdbb1985c695a0e81e8ddf95aba/src/main/java/com/louiekury/board/post/adapter/in/web/PostController.java#L72) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
+- 본문은 아래 필드가 필수다. `schemaVersion`은 정수, `occurredAt`은 오프셋을 포함한 ISO 8601 시각이고, ID와 식별자는 UUID 문자열이다. `parentCommentUuid`는 생략하거나 `null`을 사용한다. 값이 있으면 처리 실패로 분류한다.
+
+```json
+{
+  "eventType": "COMMENT_CREATED",
+  "schemaVersion": 1,
+  "eventId": "d6403ab1-2aa5-4699-8e48-d427b5dace92",
+  "occurredAt": "2026-12-04T12:00:00+09:00",
+  "postUuid": "a5165580-295f-4898-8827-949d589861a5",
+  "commentUuid": "fc621f53-92d5-4a83-be2e-75099da1de34",
+  "commentAuthorUuid": "18243df3-54bc-4429-badf-44141ab7f0a2",
+  "postAuthorUuid": "83eac7dd-3bef-4619-86f6-09563a07cfbb"
+}
+```
+
+알림의 수신자는 `postAuthorUuid`, 행위자는 `commentAuthorUuid`다. 두 값이 같으면 알림을 저장하지 않고 소비를 완료한다. 최초 저장 시 별개 알림 UUID와 UTC 저장 시각, `type=COMMENT`, 제목 “새 댓글”, 내용 “게시글에 새 댓글이 달렸습니다.”, `target_type=POST`, `target_uuid=postUuid`, `read_at=NULL`을 쓴다. 같은 수신자·이벤트 ID를 다시 받으면 기존 알림과 읽음 시각을 보존한다.
+
+### 소비 실패와 재처리
+
+| 조건 | 처리 |
+| --- | --- |
+| 저장·중복 처리·자기 댓글 제외 성공 | DB 트랜잭션이 끝난 뒤 수동 ACK로 오프셋을 커밋한다. |
+| DB 처리 성공 후 ACK 실패 | 오프셋 커밋 실패로 처리하고 1초 간격으로 재처리를 시도한다. 이 실패는 DLT로 보내지 않는다. 저장 후 재수신해도 기존 행이 유지된다. |
+| 일시적 DB 장애 | 원본 오프셋을 미커밋 상태로 유지하고 최초 시도 뒤 1초 간격으로 최대 세 번 재시도한다. 이후에도 실패하면 DLT로 보낸다. |
+| 잘못된 본문·키·버전 또는 영구 저장 실패 | 원본 키·본문과 원본 토픽·파티션·오프셋 및 오류 유형을 담은 레코드를 같은 파티션 번호의 DLT에 보낸다. |
+| DLT 발행 결과 | 브로커의 DLT 발행 성공을 확인한 뒤 원본 오프셋을 커밋한다. 발행 실패 시 원본 오프셋은 미커밋 상태로 남는다. 발행 성공과 오프셋 커밋 사이에 중단되면 DLT 레코드가 중복될 수 있다. |
+
+DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존 `eventId`와 Kafka 키를 유지해 원본 토픽에 발행한다. 입력이 손상돼 식별자를 알 수 없으면 생산자 원본을 확인한다. 오프셋과 MySQL 저장 결과를 대조해 재처리 결과를 확인한다. [로컬 기동과 통합 테스트](../README.md#kafka-댓글-소비-기동)
 
 ## 원본과 조회 모델
 
@@ -51,7 +84,7 @@
 
 | 항목 | 결정 또는 확인 시점 |
 | --- | --- |
-| D15 | 읽음 경합, 모두 읽음 범위, 같은 생성 시각의 정렬 기준을 본인 알림함에 반영했다. 이벤트·SSE 단계에서 이벤트 ID 발급, 조회 모델 동기화, 인증 만료·연결 유지와 구체 이벤트 계약을 확인한다. |
+| D15 | 읽음 경합, 모두 읽음 범위, 같은 생성 시각의 정렬 기준을 본인 알림함에 반영했다. 첫 댓글 이벤트 ID 발급·재발행 규칙은 위 Kafka 계약에 정리했다. 조회 모델 동기화와 SSE 인증 만료·연결 유지·신호 형식은 후속 단계에서 확인한다. |
 | D18 | 마이그레이션 전에 필수 값·유일 키·인덱스와 대상 컬럼의 묶음 제약을 대조한다. |
 | Q06·Q24·Q26 | 타인 ID 접근, 내 알림함의 목록·읽음·미읽음 일치, 이벤트별 수신자와 중복 방지, 재팔로우·언팔로우, SSE 재연결·보관·재처리를 각 구현 단계에서 확인한다. |
 
@@ -62,5 +95,6 @@
 | 원본 문서와 절 | 현재 계약과 반영할 변경 | 영향과 검증 | 합의 및 공통 PR |
 | --- | --- | --- | --- |
 | [원본 ERD의 테이블 및 후속 정책](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/svc_notification.md#모델과-후속-정책의-차이) · [알림 API 요청·응답 모델](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md#요청응답-모델) | 원본 테이블은 대상 두 컬럼에 NOT NULL을 요구한다. 후속 합의에 맞춰 두 컬럼이 모두 값이 있거나 모두 NULL이도록 공통 ERD를 정합화한다. | 알림 저장·마이그레이션과 대상 없는 알림의 API 응답에 영향을 준다. MySQL에서 두 NULL과 두 값의 허용, 한쪽만 NULL인 행의 거부, HTTP에서 `target: null`을 확인한다. | 대상 선택 정책 합의 완료. 마이그레이션 반영과 공통 ERD 정합화 PR은 후속 단계에서 추적한다. |
+| [알림 API 미정 항목](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md#미정-항목) | 첫 댓글 이벤트의 ID는 생산자가 발급하고 재발행·재처리에서 재사용한다. 토픽·키·필드·실패 규칙은 위 Kafka 계약에 기록했다. | 댓글 생산 서비스와 알림 서비스의 연동 및 재발행·중복 검증에 적용한다. | [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11) 범위. 공유 브로커 적용과 공통 문서 반영은 후속 단계에서 추적한다. |
 
 [개발 워크플로우](WORKFLOW.md) · [README로 돌아가기](../README.md)

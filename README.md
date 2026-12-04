@@ -6,6 +6,8 @@
 
 3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. 실제 Auth 로그인과 Gateway 경유 검증은 Gateway 설정이 준비되면 진행한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
+5단계에서는 최상위 댓글 등록 이벤트를 Kafka에서 읽어 게시글 작성자의 알림을 저장한다. Kafka 소비는 기본 비활성이다. [댓글 이벤트 계약](docs/notification.md#kafka-댓글-등록-이벤트) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
+
 ## 로컬 기동
 
 JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사용하며, 포함된 Gradle Wrapper가 Gradle 9.9.2를 실행한다.
@@ -92,6 +94,22 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
 3. Gateway 연동 환경에서는 Gateway가 알림 서비스용 서명에 사용하는 32바이트 키를 Base64로 인코딩해 `NOTIFICATION_INTERNAL_TOKEN_SECRET`으로 주입한다. 키가 비어 있으면 알림함 API는 `401 UNAUTHORIZED`를 반환하며, 설정한 키가 유효하지 않으면 앱 기동이 실패한다. [내부 신원 수신 계약](docs/notification.md#gateway-내부-신원)
 
+## Kafka 댓글 소비 기동
+
+1. 격리 로컬 Kafka 3.9.1과 MySQL 8.4.13을 준비한다. 브로커에 원본 토픽과 `<원본 토픽>.dlt`를 명시적으로 생성한다. 소비자가 원본과 같은 파티션 번호에 실패 메시지를 쓰므로 DLT는 원본과 파티션 수를 맞춘다. 로컬 단일 브로커에서는 복제 계수 1을 사용한다. 앱에는 원본 토픽의 읽기, 소비 그룹 사용, DLT 쓰기 권한이 필요하다.
+2. [로컬 기동](#로컬-기동)의 DB 설정과 함께 아래 변수를 `bootRun` 전에 지정한다. 격리 환경별로 토픽과 그룹 이름을 구분한다.
+
+   ```powershell
+   $env:NOTIFICATION_KAFKA_ENABLED = 'true'
+   $env:SPRING_KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
+   $env:NOTIFICATION_KAFKA_TOPIC = 'local.community.comment-created.v1'
+   $env:NOTIFICATION_KAFKA_GROUP_ID = 'local-notification-comment-created-v1'
+   ```
+
+   토픽·그룹을 생략하면 각각 `community.comment-created.v1`, `notification-comment-created-v1`을 사용한다.
+
+3. [댓글 이벤트 예시](docs/notification.md#kafka-댓글-등록-이벤트)의 키와 본문을 테스트 생산자로 발행한다. 같은 키·본문을 다시 발행한 뒤 소비 그룹이 두 번째 레코드까지 커밋했는지 확인한다. MySQL `notification`에서 `recipient_uuid`와 `event_id`가 일치하는 행 한 건과 기존 알림 UUID를 확인한다. 아래 통합 테스트는 이 절차와 실패 처리를 자동으로 확인한다. [Kafka·MySQL 통합 테스트](#kafka와-mysql-통합-테스트)
+
 ## 알림함 통합 테스트
 
 1. 격리된 로컬 MySQL 8.4.13에 `notification_test_inbox`처럼 이름이 `notification_test_`로 시작하는 전용 빈 DB를 준비한다. 테스트 계정에 해당 DB의 `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE`, `ALTER`, `INDEX` 권한을 부여한다. 읽음 경합을 확인하려면 `performance_schema.data_locks`와 `performance_schema.data_lock_waits`의 `SELECT` 권한도 필요하다.
@@ -112,7 +130,23 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 
 `NOTIFICATION_TEST_JDBC_URL`을 지정하면 통합 테스트가 V1을 적용하고 루프백 HTTP 서버에 테스트 키로 서명한 JWT를 보낸다. 서비스의 내부 신원 검증을 거쳐 두 계정 격리, 유효하지 않은 신원에 대한 401, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다.
 
-`NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛰고 기본 `check`는 단위·회귀 테스트만 실행한다.
+`NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛴다.
+
+## Kafka와 MySQL 통합 테스트
+
+[알림함 통합 테스트](#알림함-통합-테스트)의 `NOTIFICATION_TEST_JDBC_URL`, `NOTIFICATION_TEST_DB_USER`, `NOTIFICATION_TEST_DB_PASSWORD`를 설정한다. 격리 브로커는 `127.0.0.1:<포트>`에서 연결할 수 있어야 한다. 테스트는 실행별 원본 토픽·DLT·소비 그룹을 사용하고, 토픽 생성·설정 변경·삭제와 그룹·테스트 행 정리를 수행한다.
+
+```powershell
+$env:NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
+try {
+    .\gradlew.bat --no-daemon test --rerun-tasks --tests '*CommentKafkaMysqlIntegrationTest'
+} finally {
+    Remove-Item Env:NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS -ErrorAction SilentlyContinue
+    Remove-Item Env:NOTIFICATION_TEST_DB_PASSWORD -ErrorAction SilentlyContinue
+}
+```
+
+테스트는 실제 발행과 소비 오프셋을 확인하고, 처음에 미읽음 알림이 저장되며 같은 이벤트를 다시 보내도 알림 UUID와 기존 읽음 시각이 유지되는지 확인한다. 자기 댓글, 잘못된 이벤트의 DLT, 일시적 DB 오류의 재시도, DLT 재처리, DLT 발행 실패 시 원본 오프셋 유지도 검사한다. Kafka 테스트 변수 없이 실행하면 이 통합 테스트는 건너뛴다.
 
 ## 개발 문서
 
