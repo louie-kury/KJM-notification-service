@@ -43,7 +43,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    }
    ```
 
-   HTTP 기본 포트는 8080이다. 포트가 사용 중이면 `SERVER_PORT`를 지정하고 확인 URL도 같은 포트로 바꾼다.
+   HTTP 기본 포트는 8080이다. 포트가 사용 중이면 `SERVER_PORT`를 지정하고 확인 URL도 같은 포트로 바꾼다. Eureka 없이 단독 기동할 때는 `bootRun` 전에 `$env:NOTIFICATION_EUREKA_ENABLED = 'false'`를 지정한다.
 
 ## 기동 확인
 
@@ -72,17 +72,15 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    | `SPRING_DATASOURCE_URL` | 격리된 개발 MySQL의 JDBC 주소 |
    | `SPRING_DATASOURCE_USERNAME` | 개발 DB 전용 계정 |
    | `SPRING_DATASOURCE_PASSWORD` | 개발 DB 계정 비밀번호 |
-   | `NOTIFICATION_EUREKA_ENABLED` | `true` |
    | `EUREKA_SERVER_URL` | 개발 Eureka의 `/eureka/` 경로까지 포함한 주소 |
 
 3. 실행한 뒤 Eureka 대시보드에서 `NOTIFICATION-SERVICE` 인스턴스가 `UP`인지 확인한다. Gateway 경유까지 검증할 때는 Gateway가 도달할 수 있는 호스트 주소를 `EUREKA_INSTANCE_HOSTNAME`으로 등록하고, 그 호스트에서 접근 가능한 인터페이스와 포트를 `SERVER_ADDRESS`와 `SERVER_PORT`로 설정한다. Eureka 등록과 실제 Auth 로그인·Gateway 경유 요청은 각각 확인한다.
 
 ### PowerShell에서 실행
 
-1. 격리 Eureka 서버를 기동한다. 위 로컬 기동 절차의 `bootRun` 실행 전에 다음 설정을 추가한다. Eureka 등록은 기본 비활성이며, 로컬 Eureka 주소가 다르면 URL을 바꾼다. Gateway가 접속할 수 있는 알림 서비스 주소를 사용한다.
+1. 격리 Eureka 서버를 기동한다. Eureka 등록은 기본으로 활성화되며 기본 주소는 `http://localhost:8761/eureka/`다. 다른 주소를 사용할 때는 `bootRun` 전에 `EUREKA_SERVER_URL`을 설정한다. Gateway가 접속할 수 있는 알림 서비스 주소를 사용한다.
 
    ```powershell
-   $env:NOTIFICATION_EUREKA_ENABLED = 'true'
    $env:EUREKA_SERVER_URL = 'http://127.0.0.1:8761/eureka/'
    ```
 
@@ -108,6 +106,8 @@ docker build --label "org.opencontainers.image.revision=$revision" -t "benefried
 이미지 게시가 승인되면 레지스트리 담당자가 동일 이미지에 커밋 태그와 기존 Compose가 참조하는 태그를 게시한다. 서버에서 사용한 이미지의 커밋 또는 다이제스트를 기록한다.
 
 기존 배포 설정에서 알림 서비스 정의가 활성 상태인지, MySQL URL이 `svc_notification`을 가리키는지, 등록 호스트와 포트가 같은 네트워크에서 접근 가능한지 읽기 전용으로 대조한다. 현재 노트북 사본의 알림 정의는 주석 상태이고 MySQL URL은 `svc_identity`를 가리킨다. 이 사본으로 팀 Compose 기동과 알림 개발 DB 검증은 차단 상태다. 실제 팀 개발 서버의 현재 설정과 알림 앱의 환경변수 호환은 확인이 필요하다.
+
+Eureka 등록은 기본으로 활성화되며 팀 Compose가 사용하는 `EUREKA_CLIENT_SERVICEURL_DEFAULTZONE`에서 등록 주소를 읽는다.
 
 Gateway Swagger는 Eureka에 등록된 알림 서비스의 `/api/docs`를 `/notification-service/api/docs`로 제공한다. 개발 Compose에서는 Spring 프로필과 Swagger 환경변수 없이 문서를 읽을 수 있다. Gateway Swagger의 `Authorize`에는 Auth 액세스 토큰을 입력한다. 알림 서비스는 Gateway가 전달한 내부 신원으로 요청을 검증한다.
 
