@@ -121,8 +121,8 @@ docker compose ps
 ```
 
 - 개발 MySQL에서 Flyway V1 성공 이력과 `notification` 테이블을 확인한다. [확인 쿼리](#기동-확인)
-- Eureka에서 이번 `NOTIFICATION-SERVICE` 인스턴스가 `UP`이고 등록된 호스트·포트가 `notification-service:8080`인지 확인한다.
-- 같은 Docker 네트워크에서 내부 신원 없이 `GET http://notification-service:8080/api/notifications/unread-count`를 호출해 `401 UNAUTHORIZED`를 확인한다.
+- Eureka에 `GET /eureka/apps/NOTIFICATION-SERVICE`를 `Accept: application/json`으로 요청한다. 응답의 `application.instance`에서 이번에 배포한 인스턴스를 찾아 `status`가 `UP`인지 확인하고, 해당 인스턴스의 `hostName`과 `port.$` 값을 기록한다.
+- Gateway와 같은 Docker 네트워크에서 위 응답의 두 값을 사용해 `GET http://<hostName>:<port>/api/notifications/unread-count`를 인증 헤더 없이 호출한다. 실제 호출 주소와 HTTP 상태를 기록한다. 기대 결과는 `401 Unauthorized`이며, 이름 해석이나 연결에 실패하면 등록 주소를 통한 검증은 실패다.
 
 ## Kafka 댓글 소비 기동
 
