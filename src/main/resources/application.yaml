@@ -21,7 +21,7 @@ spring:
 
 eureka:
   client:
-    enabled: ${NOTIFICATION_EUREKA_ENABLED:false}
+    enabled: ${NOTIFICATION_EUREKA_ENABLED:true}
     fetch-registry: false
     service-url:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
@@ -36,7 +36,8 @@ notification:
 
 springdoc:
   api-docs:
-    enabled: false
+    enabled: true
+    path: /api/docs
   swagger-ui:
     enabled: false
 
@@ -48,7 +49,18 @@ spring:
       on-profile: "(local | dev) & !prod"
 
 springdoc:
-  api-docs:
-    enabled: true
   swagger-ui:
     enabled: true
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
