@@ -3,11 +3,13 @@ package com.louiekury.notification;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
+import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -259,7 +261,46 @@ class CommentKafkaMysqlIntegrationTest {
         }
     }
 
+    @Test
+    @DisplayName("Kafka 신규 댓글을 DB에 저장한 뒤 수신자에게만 신호를 보내고 중복과 자신 댓글은 건너뛴다")
+    void signalsOnlyForNewlyPersistedKafkaNotification() throws Exception {
+        start(WebApplicationType.SERVLET, 1_048_588);
+        String origin = "http://127.0.0.1:" + application.getEnvironment().getRequiredProperty("local.server.port");
+        Event event = event(false);
+        Event seed = event(true);
+        Event self = new Event(seed.id(), seed.post(), seed.comment(), event.recipient(), event.recipient());
+        Instant expiry = Instant.now().plusSeconds(55);
+        try (var recipient = SseTestStream.open(origin, event.recipient(), expiry, null);
+             var actor = SseTestStream.open(origin, event.actor(), expiry, null)) {
+            SseTestStream.open(origin, event.recipient(), expiry, null).close();
+            RecordMetadata first;
+            try (Connection lock = blockInsert(event)) {
+                first = send(event.post(), event.json(1));
+                database.awaitRowLockRequests(1);
+                await("Expected MySQL insert to time out", () -> !hasRowLockWait());
+                assertNotProcessed(first);
+                assertTrue(notifications(event).isEmpty());
+                recipient.assertQuiet();
+                lock.rollback();
+            }
+            recipient.assertChange();
+            assertEquals(event.recipient(), onlyNotification(event).recipient());
+            awaitCommit(first);
+            awaitCommit(send(event.post(), event.json(1)));
+            awaitCommit(send(self.post(), self.json(1)));
+            assertEquals(0, notifications(self).size());
+            assertEquals(1, notifications(event).size());
+            assertEquals(1, database.unreadCount(event.recipient()));
+            recipient.assertQuiet();
+            actor.assertQuiet();
+        }
+    }
+
     private void start(int dltMaximumBytes, BeanPostProcessor... postProcessors) throws Exception {
+        start(WebApplicationType.NONE, dltMaximumBytes, postProcessors);
+    }
+
+    private void start(WebApplicationType web, int dltMaximumBytes, BeanPostProcessor... postProcessors) throws Exception {
         bootstrap = System.getenv("NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS");
         if (!bootstrap.matches("127\\.0\\.0\\.1:[0-9]+")) {
             throw new IllegalArgumentException("Use a dedicated loopback Kafka broker at 127.0.0.1");
@@ -287,9 +328,12 @@ class CommentKafkaMysqlIntegrationTest {
             Map.entry("notification.kafka.enabled", true),
             Map.entry("notification.kafka.topic", topic),
             Map.entry("notification.kafka.group-id", group),
+            Map.entry("server.port", "0"),
+            Map.entry("server.address", "127.0.0.1"),
+            Map.entry("notification.gateway.internal-token-secret", GatewayTestToken.ENCODED_SECRET),
             Map.entry("eureka.client.enabled", false));
         application = new SpringApplicationBuilder(NotificationApplication.class)
-            .web(WebApplicationType.NONE)
+            .web(web)
             .initializers(context -> {
                 context.getEnvironment().getPropertySources()
                     .addFirst(new MapPropertySource("commentKafkaMysqlIntegration", settings));

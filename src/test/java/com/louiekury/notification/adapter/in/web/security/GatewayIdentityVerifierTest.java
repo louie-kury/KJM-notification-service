@@ -33,7 +33,9 @@ class GatewayIdentityVerifierTest {
     void acceptsSignedAccountIdentity() {
         String token = GatewayTestToken.sign(claims().build());
 
-        assertEquals(UUID.fromString(ACCOUNT), verifier.verify(ACCOUNT, token).orElseThrow());
+        var identity = verifier.verify(ACCOUNT, token).orElseThrow();
+        assertEquals(UUID.fromString(ACCOUNT), identity.accountId());
+        assertEquals(NOW.plusSeconds(60), identity.expiresAt());
     }
 
     @ParameterizedTest(name = "{0}")

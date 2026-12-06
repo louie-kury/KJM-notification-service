@@ -28,7 +28,7 @@ final class GatewayIdentityFilter extends OncePerRequestFilter {
         Principal principal = verifier.verify(
                 singleHeader(request, "X-Account-Id"),
                 singleHeader(request, "X-Internal-Token")
-        ).<Principal>map(accountId -> accountId::toString).orElse(null);
+        ).orElse(null);
 
         chain.doFilter(new HttpServletRequestWrapper(request) {
             @Override

@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
@@ -12,11 +13,12 @@ import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import com.louiekury.notification.adapter.in.web.NotificationController;
+import com.louiekury.notification.adapter.in.web.NotificationStreamController;
 import com.louiekury.notification.adapter.in.web.response.ApiErrorResponse;
 import com.louiekury.notification.domain.exception.BusinessException;
 import com.louiekury.notification.domain.exception.ErrorCode;
 
-@RestControllerAdvice(assignableTypes = NotificationController.class)
+@RestControllerAdvice(assignableTypes = {NotificationController.class, NotificationStreamController.class})
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(GlobalExceptionHandler.class);
@@ -39,7 +41,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         if (errorCode == WebErrorCode.UNAUTHORIZED) {
             response.header(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
         }
-        return response.body(new ApiErrorResponse(errorCode.name(), errorCode.getMessage()));
+        return response.contentType(MediaType.APPLICATION_JSON)
+                .body(new ApiErrorResponse(errorCode.name(), errorCode.getMessage()));
     }
 
     @ExceptionHandler(Exception.class)

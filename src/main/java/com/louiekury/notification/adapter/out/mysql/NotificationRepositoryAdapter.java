@@ -96,8 +96,8 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
     }
 
     @Override
-    public void markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt) {
-        jdbc.update("""
+    public int markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt) {
+        return jdbc.update("""
                 UPDATE notification SET read_at = :readAt
                 WHERE recipient_uuid = :recipientId AND uuid = :notificationId AND read_at IS NULL
                 """, params(recipientId).addValue("notificationId", notificationId.toString())

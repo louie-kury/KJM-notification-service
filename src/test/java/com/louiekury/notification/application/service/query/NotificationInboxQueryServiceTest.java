@@ -89,7 +89,7 @@ class NotificationInboxQueryServiceTest {
         }
 
         @Override
-        public void markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt) {
+        public int markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt) {
             throw new UnsupportedOperationException();
         }
 

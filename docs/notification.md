@@ -4,7 +4,7 @@
 
 ## 내 알림함과 읽음 처리
 
-공통 계약에서 알림 API는 Bearer 액세스 토큰으로 로그인한 본인에게 제공한다. Gateway가 `/notification-service/api/**`를 서비스의 `/api/**`로 연결하면, 알림 서비스는 내부 토큰으로 검증한 `Principal`의 UUID를 수신자로 사용한다. 유효한 내부 신원이 없으면 네 API는 `401 UNAUTHORIZED`를 반환한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
+공통 계약에서 알림 API는 Bearer 액세스 토큰으로 로그인한 본인에게 제공한다. Gateway가 `/notification-service/api/**`를 서비스의 `/api/**`로 연결하면, 알림 서비스는 내부 토큰으로 검증한 `Principal`의 UUID를 수신자로 사용한다. 유효한 내부 신원이 없으면 알림 API는 `401 UNAUTHORIZED`를 반환한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
 | 서비스 API | 동작 |
 | --- | --- |
@@ -13,15 +13,33 @@
 | `PATCH /api/notifications/{notificationId}/read` | 알림의 외부 UUID로 찾아 읽음 처리한다. 반복 요청에도 최초 읽음 시각을 보존한다. 타인의 ID와 존재하지 않는 ID는 같은 404를 반환한다. |
 | `POST /api/notifications/read-all` | `READ COMMITTED` 트랜잭션에서 최초 조회 시점에 보인 본인의 미읽음 ID를 고정한다. 그중 여전히 미읽음인 행을 갱신하고, 갱신 건수·처리 후 다시 센 미읽음 수·완료 시각을 반환한다. 이후 커밋된 알림은 갱신 대상에서 빠져 있으며, 재조회 전에 커밋되면 미읽음 수에 포함된다. |
 
-알림의 DB 시각은 UTC로 해석하며 API는 UTC 오프셋이 포함된 시각을 반환한다. `GET /api/notifications/stream`은 후속 SSE 단계에서 다룬다.
+알림의 DB 시각은 UTC로 해석하며 API는 UTC 오프셋이 포함된 시각을 반환한다.
 
 알림 대상은 선택 값이다. 대상이 삭제되거나 현재 권한으로 접근할 수 없어도 알림은 유지하고 사용자에게 접근 불가를 안내한다. 대상 상세는 조회 시점의 권한으로 검사한다.
+
+## 실시간 구독
+
+Gateway의 `GET /notification-service/api/notifications/stream`에 `Authorization: Bearer <access_token>`과 `Accept: text/event-stream` 헤더를 보낸다. 서비스 경로는 `GET /api/notifications/stream`이다. 계정은 Gateway 내부 신원에서 결정하고 토큰은 헤더로만 전달한다.
+
+연결에 성공하면 `200 text/event-stream`과 `:connected` 주석이 도착한다. 유지 신호는 30초마다 보내는 `:heartbeat` 주석이다. 댓글 알림이 새로 저장되거나 개별·전체 읽음으로 미읽음 행이 변경되면, 커밋 후 해당 계정의 열린 연결마다 다음 이벤트를 보낸다.
+
+```text
+event:UNREAD_COUNT_CHANGED
+data:{}
+
+```
+
+클라이언트는 이벤트를 받을 때 미읽음 수를 재조회한다. 중복 댓글, 자기 댓글, 반복 읽음, 변경 없는 모두 읽음, 롤백에서는 이벤트가 발생하지 않는다. 이벤트 이력은 보관하지 않으므로 재접속 직후에는 목록과 미읽음 수를 모두 조회한다.
+
+스트림 응답을 시작하기 전에 인증에 실패하거나 연결 준비 중 내부 토큰이 만료되면 `401 UNAUTHORIZED`를 반환한다. 인스턴스의 연결 한도(기본 64개)에 도달하거나 준비 중 해당 연결의 대기열이 가득 차면 `503 NOTIFICATION_STREAM_UNAVAILABLE`을 반환한다. 응답이 시작된 뒤에는 내부 토큰 만료, 전송 실패, 대기열 포화 시 해당 연결만 종료한다.
+
+단일 알림 인스턴스는 Gateway가 서명한 내부 토큰의 `exp`를 연결 기한으로 사용한다. 외부 액세스 토큰이 먼저 만료되는 경우의 종료 시점은 Gateway와 후속 확인이 필요하다. 갱신된 액세스 토큰으로 새 스트림을 열고 목록과 미읽음 수를 재조회하는 검증은 AUTH-003 배포 후 진행한다. [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
 
 ## Gateway 내부 신원
 
 - Gateway는 `X-Internal-Token`과 `X-Account-Id`를 각각 하나씩 전달한다. 알림 서비스는 알림 전용 키의 HS256 서명, `iss=gateway`, 유일한 `aud=notification-service`를 확인한다. 문자열 `sub`, `accountId`, `X-Account-Id`는 같은 UUID여야 한다.
 - `iat`와 `exp`는 명시해야 하며 토큰 수명은 최대 60초다. 만료 시각에 도달한 토큰과 발급 시각이 서비스 시계보다 5초 넘게 앞선 토큰은 거부한다. `nbf`가 있으면 해당 시각 이후에 사용한다.
-- Gateway `dev@9187c29`에서 알림 라우트는 주석 처리돼 있고 현재 내부 토큰 발급 코드에는 `iss`와 `aud`가 없다. 실제 Auth 로그인과 Gateway 경유 검증은 Gateway에서 라우트·외부 RS256/JWKS 검증·알림용 내부 토큰 계약을 맞춘 뒤 진행한다. [Gateway 라우트 설정](https://github.com/louie-kury/gateway/blob/9187c29fe0ba8da134b02452deb826833a59316b/src/main/resources/application.yaml) · [Gateway 토큰 코드](https://github.com/louie-kury/gateway/blob/9187c29fe0ba8da134b02452deb826833a59316b/src/main/java/com/example/gateway/security/GatewayTokenCodec.java)
+- 로컬 통합 검증에서는 Gateway `dev@dcd288c`와 Auth `dev@cbb1ad9`를 사용해 로그인하고 알림 라우트로 연결했다. Gateway의 `GATEWAY_INTERNAL_TOKEN_SECRET` UTF-8 바이트와 알림의 `NOTIFICATION_INTERNAL_TOKEN_SECRET`을 Base64 디코딩한 32바이트가 일치해야 한다. [Gateway 라우트 설정](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/resources/application.yaml) · [Gateway 내부 토큰 발급](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/java/com/example/gateway/adapter/out/jwt/HmacInternalTokenIssuer.java)
 
 ## 알림 생성·실시간·운영 정책
 
@@ -33,7 +51,6 @@
 | 신고 검토 완료 | 신고자에게 완료 사실만 알린다. |
 
 - 같은 이벤트를 다시 받아도 동일 수신자에게 알림은 한 건이다. 생성은 서비스가 처리하는 도메인 이벤트에서 시작한다.
-- SSE의 `UNREAD_COUNT_CHANGED` 신호를 받으면 미읽음 수를 다시 조회한다. 연결이 복구되면 목록과 수를 조회한다. 명세의 연결 유지 주기는 30초이며 화면 전달 이벤트는 저장·재생 없이 처리한다.
 - 읽은 알림은 최초 읽은 날로부터 90일 후 삭제하고 미읽음 알림은 보관한다.
 - 내부 outbox 발행이 처음 실패하면 각 실패 뒤 1분·3분·7분을 기다려 최대 세 번 재시도한다. 최종 실패는 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다. 이 정책은 알림 서비스 내부 이벤트 발행에 적용한다.
 
@@ -84,7 +101,7 @@ DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존
 
 | 항목 | 결정 또는 확인 시점 |
 | --- | --- |
-| D15 | 읽음 경합, 모두 읽음 범위, 같은 생성 시각의 정렬 기준을 본인 알림함에 반영했다. 첫 댓글 이벤트 ID 발급·재발행 규칙은 위 Kafka 계약에 정리했다. 조회 모델 동기화와 SSE 인증 만료·연결 유지·신호 형식은 후속 단계에서 확인한다. |
+| D15 | 읽음 경합, 모두 읽음 범위, 같은 생성 시각의 정렬 기준을 본인 알림함에 반영했다. 첫 댓글 이벤트 ID 발급·재발행 규칙은 위 Kafka 계약에 정리했다. 단일 인스턴스의 내부 인증 만료와 연결 유지·변경 신호 형식은 실시간 구독 절을 따른다. 조회 모델 동기화는 후속 단계에서 확인한다. |
 | D18 | 마이그레이션 전에 필수 값·유일 키·인덱스와 대상 컬럼의 묶음 제약을 대조한다. |
 | Q06·Q24·Q26 | 타인 ID 접근, 내 알림함의 목록·읽음·미읽음 일치, 이벤트별 수신자와 중복 방지, 재팔로우·언팔로우, SSE 재연결·보관·재처리를 각 구현 단계에서 확인한다. |
 

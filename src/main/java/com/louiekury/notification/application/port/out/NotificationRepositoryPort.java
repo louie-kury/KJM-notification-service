@@ -17,7 +17,7 @@ public interface NotificationRepositoryPort {
 
     Optional<NotificationResultDto> findNotification(UUID recipientId, UUID notificationId);
 
-    void markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt);
+    int markRead(UUID recipientId, UUID notificationId, LocalDateTime readAt);
 
     List<Long> findUnreadIds(UUID recipientId);
 

@@ -33,7 +33,7 @@ final class GatewayIdentityVerifier {
         this.decoder = encodedSecret == null || encodedSecret.isEmpty() ? null : newDecoder(encodedSecret, clock);
     }
 
-    Optional<UUID> verify(String accountId, String token) {
+    Optional<GatewayIdentity> verify(String accountId, String token) {
         if (decoder == null || accountId == null || accountId.length() != 36 || token == null || token.isBlank()) {
             return Optional.empty();
         }
@@ -52,7 +52,7 @@ final class GatewayIdentityVerifier {
                     || !isWithinLifetime(jwt)) {
                 return Optional.empty();
             }
-            return Optional.of(accountUuid);
+            return Optional.of(new GatewayIdentity(accountUuid, jwt.getExpiresAt()));
         } catch (JwtException | IllegalArgumentException invalidToken) {
             return Optional.empty();
         }
