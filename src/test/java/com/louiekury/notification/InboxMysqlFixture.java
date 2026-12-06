@@ -66,6 +66,17 @@ record InboxMysqlFixture(String url, String user, String password) {
         return id;
     }
 
+    int unreadCount(String recipient) throws SQLException {
+        try (var connection = connect(); var query = connection.prepareStatement(
+            "SELECT COUNT(*) FROM notification WHERE recipient_uuid = ? AND read_at IS NULL")) {
+            query.setString(1, recipient);
+            try (var result = query.executeQuery()) {
+                assertTrue(result.next());
+                return result.getInt(1);
+            }
+        }
+    }
+
     long lock(Connection connection, String id) throws SQLException {
         return rowId(connection, id, true);
     }

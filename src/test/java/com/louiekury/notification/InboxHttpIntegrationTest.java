@@ -1,6 +1,7 @@
 package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
+import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -25,6 +27,8 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,10 +68,12 @@ class InboxHttpIntegrationTest {
             "spring.datasource.password", database.password(),
             "spring.datasource.hikari.connection-init-sql", "SET SESSION innodb_lock_wait_timeout = 8",
             "eureka.client.enabled", false,
+            "notification.stream.max-connections", 3,
             "notification.gateway.internal-token-secret", GatewayTestToken.ENCODED_SECRET
         );
         server = new SpringApplicationBuilder(
-            NotificationApplication.class, InboxMysqlWriteBarrier.class)
+            NotificationApplication.class, InboxMysqlWriteBarrier.class, SseTestDispatchBarrier.class,
+            SseTestWriteFailure.class)
             .initializers(context -> context.getEnvironment().getPropertySources()
                 .addFirst(new MapPropertySource("inboxHttpIntegration", settings)))
             .run();
@@ -346,6 +352,234 @@ class InboxHttpIntegrationTest {
         JsonNode retried = send("POST", READ_ALL, reader).success();
         assertEquals(501, retried.path("readCount").asInt());
         assertEquals(0, retried.path("unreadCount").asInt());
+    }
+
+    @Test
+    @DisplayName("커밋된 읽음 변경만 같은 수신자의 모든 SSE 연결에 한 번 전달한다")
+    void sendsCommittedReadChangesOnlyToRecipientStreams() throws Exception {
+        String id = database.insert(reader, null, CREATED_AT);
+        database.insert(reader, null, CREATED_AT);
+        String foreign = database.insert(other, null, CREATED_AT);
+        Instant expiry = Instant.now().plusSeconds(18);
+        try (var first = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var second = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var outsider = SseTestStream.open(httpOrigin, other, expiry, null)) {
+            sendAsync(request("GET", SseTestStream.PATH).header("Accept", "text/event-stream"))
+                .join().assertError(401, "UNAUTHORIZED");
+            sendAsync(request("GET", SseTestStream.PATH).headers("Accept", "text/event-stream",
+                ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, GatewayTestToken.forAccount(reader)))
+                .join().assertError(503, "NOTIFICATION_STREAM_UNAVAILABLE");
+
+            var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+            transactions.executeWithoutResult(status -> {
+                server.getBean(ReadNotificationUseCase.class).readNotification(UUID.fromString(reader), UUID.fromString(id));
+                status.setRollbackOnly();
+            });
+            assertEquals(2, unreadCount(reader));
+            first.assertQuiet();
+            second.assertQuiet();
+
+            try (Connection holder = database.connect()) {
+                holder.setAutoCommit(false);
+                database.lock(holder, id);
+                var readOne = sendAsync("PATCH", readPath(id), reader);
+                var readTwo = sendAsync("PATCH", readPath(id), reader);
+                database.awaitRowLockRequests(2);
+                first.assertQuiet();
+                holder.commit();
+                readOne.join().success();
+                readTwo.join().success();
+            }
+            first.assertChange();
+            second.assertChange();
+            send("PATCH", readPath(id), reader).success();
+            send("PATCH", readPath(foreign), reader).assertError(404, "NOT_FOUND");
+            first.assertQuiet();
+            second.assertQuiet();
+            assertEquals(1, unreadCount(reader));
+
+            assertEquals(1, send("POST", READ_ALL, reader).success().path("readCount").asInt());
+            first.assertChange();
+            second.assertChange();
+            assertEquals(0, send("POST", READ_ALL, reader).success().path("readCount").asInt());
+            assertEquals(0, unreadCount(reader));
+            first.assertQuiet();
+            second.assertQuiet();
+            outsider.assertQuiet();
+            assertEquals(database.unreadCount(reader), unreadCount(reader));
+            assertEquals(1, database.unreadCount(other));
+            assertEquals(database.unreadCount(other), unreadCount(other));
+            first.assertEnd(18);
+            second.assertEnd(3);
+            outsider.assertEnd(3);
+        }
+    }
+
+    @Test
+    @DisplayName("30초 유지 주석과 토큰 만료를 관측하고 재구독 후 목록과 미읽음 수를 복구한다")
+    void keepsStreamAliveUntilExpiryAndReconnectsWithoutReplay() throws Exception {
+        String connectedId = database.insert(reader, null, CREATED_AT);
+        Instant expiry = Instant.now().plusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        String token = GatewayTestToken.forAccountUntil(reader, expiry);
+        try (var original = SseTestStream.open(httpOrigin, reader, expiry, null)) {
+            long connected = System.nanoTime();
+            SseTestStream.open(httpOrigin, reader, expiry, null).close();
+            send("PATCH", readPath(connectedId), reader).success();
+            original.assertChange();
+            original.assertComment(34);
+            assertTrue(Duration.ofNanos(System.nanoTime() - connected).toSeconds() >= 27);
+            original.assertEnd(33);
+            assertFalse(Instant.now().isBefore(expiry.minusSeconds(1)));
+        }
+        sendAsync(request("GET", SseTestStream.PATH).headers("Accept", "text/event-stream",
+            ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, token)).join().assertError(401, "UNAUTHORIZED");
+        String id = database.insert(reader, null, CREATED_AT);
+        send("PATCH", readPath(id), reader).success();
+        database.insert(reader, null, CREATED_AT.plusHours(1));
+        try (var resumed = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(4), "offline")) {
+            resumed.assertQuiet();
+            assertEquals(1, unreadCount(reader));
+            assertEquals(database.unreadCount(reader), unreadCount(reader));
+            assertEquals(3, send("GET", INBOX, reader).success().path("content").size());
+            resumed.assertEnd(6);
+        }
+    }
+
+    @Test
+    @DisplayName("MVC 초기화가 토큰 만료를 넘기면 대기 중이던 업무 신호와 개설 주석을 전송하지 않는다")
+    void discardsQueuedFramesWhenDispatchIsDelayedPastExpiry() throws Exception {
+        var gate = server.getBean(SseTestDispatchBarrier.class).register();
+        Instant expiry = Instant.now().plusSeconds(3).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        var pending = delayedStream(gate, expiry);
+        try {
+            assertTrue(gate.waiting().await(4, TimeUnit.SECONDS));
+            String id = database.insert(reader, null, CREATED_AT);
+            send("PATCH", readPath(id), reader).success();
+            Thread.sleep(Math.max(0, Duration.between(Instant.now(), expiry).toMillis()) + 100);
+        } finally {
+            gate.release().countDown();
+        }
+        assertStreamError(pending.get(6, TimeUnit.SECONDS), 401, "UNAUTHORIZED");
+        assertEquals(0, database.unreadCount(reader));
+    }
+
+    @Test
+    @DisplayName("응답을 시작하기 전에 변경 큐가 가득 차면 JSON 503을 반환한다")
+    void rejectsQueueOverflowBeforeOpeningStream() throws Exception {
+        var gate = server.getBean(SseTestDispatchBarrier.class).register();
+        var pending = delayedStream(gate, Instant.now().plusSeconds(55));
+        try {
+            assertTrue(gate.waiting().await(4, TimeUnit.SECONDS));
+            commitReadsToFillQueue();
+        } finally {
+            gate.release().countDown();
+        }
+        assertStreamError(pending.get(6, TimeUnit.SECONDS), 503, "NOTIFICATION_STREAM_UNAVAILABLE");
+        assertEquals(0, database.unreadCount(reader));
+    }
+
+    @Test
+    @DisplayName("한 스트림의 실제 출력 쓰기가 실패해도 다른 연결과 DB를 보존하고 슬롯을 회수한다")
+    void releasesOnlyFailedWriterAndKeepsOtherConnectionsDelivering() throws Exception {
+        var fault = server.getBean(SseTestWriteFailure.class).register();
+        Instant expiry = Instant.now().plusSeconds(16);
+        try (var broken = SseTestStream.open(httpOrigin, reader, expiry, null, SseTestWriteFailure.HEADER, fault.key());
+             var healthy = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var outsider = SseTestStream.open(httpOrigin, other, expiry, null)) {
+            fault.armed().set(true);
+            String id = database.insert(reader, null, CREATED_AT);
+            send("PATCH", readPath(id), reader).success();
+            assertTrue(fault.failed().await(3, TimeUnit.SECONDS), "Expected IOException on servlet output");
+            healthy.assertChange();
+            broken.assertDisconnected(4);
+            assertNotNull(database.readAt(id));
+            try (var replacement = SseTestStream.open(httpOrigin, reader, expiry, null)) {
+                String another = database.insert(reader, null, CREATED_AT);
+                send("PATCH", readPath(another), reader).success();
+                replacement.assertChange();
+                healthy.assertChange();
+                outsider.assertQuiet();
+                replacement.assertEnd(16);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("첫 본문 쓰기 지연 중 큐가 포화되면 실제 헤더 커밋 여부에 맞춰 종료한다")
+    void handlesOverflowAtFirstWriteAccordingToServletCommit() throws Exception {
+        var first = server.getBean(SseTestWriteFailure.class).pauseFirstWrite();
+        var pending = streamWithOutputBarrier(first);
+        try {
+            assertTrue(first.entered().await(5, TimeUnit.SECONDS), "The first output write did not start");
+            commitReadsToFillQueue();
+        } finally {
+            first.release().countDown();
+        }
+        var response = pending.get(6, TimeUnit.SECONDS);
+        boolean committed = first.committed().get();
+        System.out.printf("SSE first body write: servlet committed=%s, final HTTP status=%d%n",
+            committed, response.statusCode());
+        if (committed) {
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("text/event-stream"));
+            assertTrue(response.body().lines().allMatch(line -> line.isBlank() || line.startsWith(":")),
+                "Expected EOF with at most the opening SSE comment");
+        } else {
+            assertStreamError(response, 503, "NOTIFICATION_STREAM_UNAVAILABLE");
+        }
+        assertEquals(0, database.unreadCount(reader));
+    }
+
+    @Test
+    @DisplayName("미커밋 헤더 flush 직전에 큐가 포화되면 JSON 503을 반환하고 세 연결을 다시 받는다")
+    void rejectsOverflowWhileHeaderFlushIsStillUncommitted() throws Exception {
+        var barrier = server.getBean(SseTestWriteFailure.class).pauseHeaderFlush();
+        var pending = streamWithOutputBarrier(barrier);
+        try {
+            assertTrue(barrier.entered().await(5, TimeUnit.SECONDS));
+            assertEquals(Boolean.FALSE, barrier.committed().get(), "Expected an uncommitted servlet response");
+            commitReadsToFillQueue();
+        } finally {
+            barrier.release().countDown();
+        }
+        assertStreamError(pending.get(6, TimeUnit.SECONDS), 503, "NOTIFICATION_STREAM_UNAVAILABLE");
+        assertEquals(0, database.unreadCount(reader));
+        Instant expiry = Instant.now().plusSeconds(6);
+        try (var first = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var second = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var third = SseTestStream.open(httpOrigin, other, expiry, null)) {
+            first.assertEnd(8);
+            second.assertEnd(2);
+            third.assertEnd(2);
+        }
+    }
+
+    private CompletableFuture<HttpResponse<String>> streamWithOutputBarrier(SseTestWriteFailure.Barrier barrier) {
+        return CLIENT.sendAsync(request("GET", SseTestStream.PATH)
+            .headers("Accept", "text/event-stream", SseTestWriteFailure.HEADER, barrier.key(),
+                ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, GatewayTestToken.forAccount(reader))
+            .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private void commitReadsToFillQueue() throws Exception {
+        for (int row = 0; row < 33; row++) {
+            String id = database.insert(reader, null, CREATED_AT);
+            send("PATCH", readPath(id), reader).success();
+        }
+    }
+
+    private CompletableFuture<HttpResponse<String>> delayedStream(SseTestDispatchBarrier.Gate gate, Instant expiry) {
+        return CLIENT.sendAsync(request("GET", SseTestStream.PATH)
+            .headers("Accept", "text/event-stream", SseTestDispatchBarrier.HEADER, gate.key(),
+                ACCOUNT_ID_HEADER, reader, INTERNAL_TOKEN_HEADER, GatewayTestToken.forAccountUntil(reader, expiry))
+            .build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void assertStreamError(HttpResponse<String> response, int status, String code) {
+        assertEquals(status, response.statusCode());
+        assertTrue(response.headers().firstValue("Content-Type").orElse("").startsWith("application/json"));
+        new Reply(status, JSON.readTree(response.body()), response.headers().firstValue("WWW-Authenticate").orElse(null))
+            .assertError(status, code);
     }
 
     private static CompletableFuture<Reply> sendAsync(String method, String path, String subject) {

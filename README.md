@@ -4,9 +4,11 @@
 
 ## 현재 단계
 
-3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. 실제 Auth 로그인과 Gateway 경유 검증은 Gateway 설정이 준비되면 진행한다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
+3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
 5단계에서는 최상위 댓글 등록 이벤트를 Kafka에서 읽어 게시글 작성자의 알림을 저장한다. Kafka 소비는 기본 비활성이다. [댓글 이벤트 계약](docs/notification.md#kafka-댓글-등록-이벤트) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
+
+6단계에서는 단일 알림 인스턴스에서 댓글 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
 
 ## 로컬 기동
 

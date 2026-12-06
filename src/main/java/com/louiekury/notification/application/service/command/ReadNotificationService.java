@@ -6,6 +6,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,15 +24,19 @@ public class ReadNotificationService implements ReadNotificationUseCase {
     private static final int UPDATE_BATCH_SIZE = 500;
 
     private final NotificationRepositoryPort repository;
+    private final ApplicationEventPublisher events;
 
-    public ReadNotificationService(NotificationRepositoryPort repository) {
+    public ReadNotificationService(NotificationRepositoryPort repository, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
 
     @Override
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public NotificationResultDto readNotification(UUID recipientId, UUID notificationId) {
-        repository.markRead(recipientId, notificationId, currentReadTime());
+        if (repository.markRead(recipientId, notificationId, currentReadTime()) > 0) {
+            events.publishEvent(new UnreadCountChanged(recipientId));
+        }
         return repository.findNotification(recipientId, notificationId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
     }
@@ -49,6 +54,9 @@ public class ReadNotificationService implements ReadNotificationUseCase {
             start = end;
         }
         long unreadCount = repository.countUnread(recipientId);
+        if (readCount > 0) {
+            events.publishEvent(new UnreadCountChanged(recipientId));
+        }
         return new ReadAllResultDto(readCount, unreadCount, OffsetDateTime.now(ZoneOffset.UTC));
     }
 

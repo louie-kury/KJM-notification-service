@@ -4,6 +4,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,9 +15,11 @@ import com.louiekury.notification.application.port.out.CommentNotificationWriteP
 public class CreateCommentNotificationService implements CreateCommentNotificationUseCase {
 
     private final CommentNotificationWritePort repository;
+    private final ApplicationEventPublisher events;
 
-    public CreateCommentNotificationService(CommentNotificationWritePort repository) {
+    public CreateCommentNotificationService(CommentNotificationWritePort repository, ApplicationEventPublisher events) {
         this.repository = repository;
+        this.events = events;
     }
 
     @Override
@@ -27,6 +30,10 @@ public class CreateCommentNotificationService implements CreateCommentNotificati
         }
         boolean inserted = repository.insertCommentNotification(UUID.randomUUID(), postAuthorUuid, commentAuthorUuid,
                 eventId, postUuid, LocalDateTime.now(ZoneOffset.UTC).withNano(0));
-        return inserted ? Result.CREATED : Result.ALREADY_EXISTS;
+        if (!inserted) {
+            return Result.ALREADY_EXISTS;
+        }
+        events.publishEvent(new UnreadCountChanged(postAuthorUuid));
+        return Result.CREATED;
     }
 }

@@ -23,6 +23,10 @@ public final class GatewayTestToken {
         return sign(claims(accountId, Instant.now()).build());
     }
 
+    public static String forAccountUntil(String accountId, Instant expiresAt) {
+        return sign(claims(accountId, Instant.now()).expirationTime(Date.from(expiresAt)).build());
+    }
+
     static JWTClaimsSet.Builder claims(String accountId, Instant issuedAt) {
         return new JWTClaimsSet.Builder()
             .issuer("gateway")
