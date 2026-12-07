@@ -66,8 +66,8 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
-            benefried/notification-service:latest
-            benefried/notification-service:${{ github.sha }}
+            benefried/notification:latest
+            benefried/notification:${{ github.sha }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
 
   deploy-dev:
