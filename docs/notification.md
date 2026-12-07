@@ -51,8 +51,15 @@ data:{}
 | 신고 검토 완료 | 신고자에게 완료 사실만 알린다. |
 
 - 같은 이벤트를 다시 받아도 동일 수신자에게 알림은 한 건이다. 생성은 서비스가 처리하는 도메인 이벤트에서 시작한다.
-- 읽은 알림은 최초 읽은 날로부터 90일 후 삭제하고 미읽음 알림은 보관한다.
-- 내부 outbox 발행이 처음 실패하면 각 실패 뒤 1분·3분·7분을 기다려 최대 세 번 재시도한다. 최종 실패는 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다. 이 정책은 알림 서비스 내부 이벤트 발행에 적용한다.
+- 내부 outbox 발행은 7단계 후속 구현 범위다. 직전 실패부터 10초·1분·5분을 기다려 최대 세 번 재시도한다. 마지막 재시도도 실패하면 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다.
+
+### 읽은 알림 정리와 중복 방지
+
+정리 작업은 최초 읽은 시각 `read_at`부터 UTC 기준 24시간 이상 지난 알림을 삭제한다. `read_at`이 NULL인 미읽음 알림은 보관한다. 앱 기동 한 시간 뒤 처음 실행하고, 직전 실행이 끝난 뒤 한 시간마다 오래된 순서로 최대 500건씩 삭제한다. 배치마다 커밋하고 정리 완료 건수를 로그에 남긴다. 읽은 알림 정리는 미읽음 수 변경 신호를 보내지 않는다. [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)
+
+팀 공용 저장소의 변경 SQL은 `notification_event_receipt`를 만들고 기존 알림의 수신자·이벤트 키를 이관한 뒤 `notification`에 `(read_at, id)` 정리 인덱스를 추가한다. 신규 알림과 중복 판정 키는 같은 트랜잭션에서 저장한다. 중복 판정 키는 알림 정리 후에도 보관해 같은 이벤트의 재수신을 차단한다. 중복 판정 테이블은 식별자만 저장하며 별도 만료 정책은 미정이다. [팀 공용 저장소](https://github.com/louie-kury/docker-compose)
+
+이관 중 구버전 앱이 계속 저장하면 해당 알림의 중복 판정 키가 빠질 수 있다. 이관 시작부터 새 버전 전환 완료까지 알림 쓰기 일시 중지 시점을 조율하고, 전환 전에 키 누락이 0건인지 확인한다. 서비스도 기동 중 두 테이블의 구조·키·정리 인덱스와 기존 알림의 중복 판정 키 누락 여부를 읽기 전용으로 확인한다. 필요한 구조나 키가 빠져 있으면 기동을 중단한다. [팀 개발 서버 기동](../README.md#팀-개발-서버-기동)
 
 ## Kafka 댓글 등록 이벤트
 
@@ -73,7 +80,7 @@ data:{}
 }
 ```
 
-알림의 수신자는 `postAuthorUuid`, 행위자는 `commentAuthorUuid`다. 두 값이 같으면 알림을 저장하지 않고 소비를 완료한다. 최초 저장 시 별개 알림 UUID와 UTC 저장 시각, `type=COMMENT`, 제목 “새 댓글”, 내용 “게시글에 새 댓글이 달렸습니다.”, `target_type=POST`, `target_uuid=postUuid`, `read_at=NULL`을 쓴다. 같은 수신자·이벤트 ID를 다시 받으면 기존 알림과 읽음 시각을 보존한다.
+알림의 수신자는 `postAuthorUuid`, 행위자는 `commentAuthorUuid`다. 두 값이 같으면 알림을 저장하지 않고 소비를 완료한다. 최초 저장 시 별개 알림 UUID와 UTC 저장 시각, `type=COMMENT`, 제목 “새 댓글”, 내용 “게시글에 새 댓글이 달렸습니다.”, `target_type=POST`, `target_uuid=postUuid`, `read_at=NULL`을 쓴다. 같은 수신자·이벤트 ID를 다시 받으면 기존 알림과 읽음 시각을 보존한다. 읽은 알림이 이미 삭제됐다면 중복 판정 키로 재생성을 막는다.
 
 ### 소비 실패와 재처리
 
@@ -91,7 +98,8 @@ DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존
 
 | 테이블 | 역할과 제약 |
 | --- | --- |
-| `svc_notification.notification` | 내부 PK는 `id`다. 외부 `notificationId`는 고유한 `uuid`를 사용한다. `recipient_uuid`·`event_id`는 필수이며 조합이 고유하다. 생산자 테이블을 참조하는 FK는 없다. `read_at`은 NULL 허용이며 NULL은 미읽음을 뜻한다. 수신함 인덱스는 `(recipient_uuid, read_at, created_at)`이다. |
+| `svc_notification.notification` | 내부 PK는 `id`다. 외부 `notificationId`는 고유한 `uuid`를 사용한다. `recipient_uuid`·`event_id`는 필수이며 조합이 고유하다. 생산자 테이블을 참조하는 FK는 없다. `read_at`은 NULL 허용이며 NULL은 미읽음을 뜻한다. 수신함 인덱스는 `(recipient_uuid, read_at, created_at)`이고 정리 인덱스는 `(read_at, id)`다. |
+| `svc_notification.notification_event_receipt` | 알림이 정리된 뒤에도 중복 생성 방지에 쓰는 `(recipient_uuid, event_id)` 복합 PK를 보관한다. |
 | `svc_notification.outbox` | 내부 이벤트 발행을 위한 트랜잭셔널 outbox다. `event_id`는 고유하며 `occurred_at`과 NULL을 허용하는 `published_at`을 기록한다. 재시도와 수동 처리 상태의 저장 구조는 운영 단계에서 정한다. |
 | `vet_query.q_notification` | 조회용 모델이다. PK는 `notification_uuid`이며 `read_at`이 NULL이면 생성 컬럼 `is_unread`가 1이다. 원본과 조회 모델의 동기화 방식과 사용 시점은 D15에서 결정한다. |
 
@@ -113,5 +121,6 @@ DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존
 | --- | --- | --- | --- |
 | [원본 ERD의 테이블 및 후속 정책](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/erd/svc_notification.md#모델과-후속-정책의-차이) · [알림 API 요청·응답 모델](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md#요청응답-모델) | 원본 테이블은 대상 두 컬럼에 NOT NULL을 요구한다. 후속 합의에 맞춰 두 컬럼이 모두 값이 있거나 모두 NULL이도록 공통 ERD를 정합화한다. | 알림 저장·마이그레이션과 대상 없는 알림의 API 응답에 영향을 준다. MySQL에서 두 NULL과 두 값의 허용, 한쪽만 NULL인 행의 거부, HTTP에서 `target: null`을 확인한다. | 대상 선택 정책 합의 완료. 마이그레이션 반영과 공통 ERD 정합화 PR은 후속 단계에서 추적한다. |
 | [알림 API 미정 항목](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md#미정-항목) | 첫 댓글 이벤트의 ID는 생산자가 발급하고 재발행·재처리에서 재사용한다. 토픽·키·필드·실패 규칙은 위 Kafka 계약에 기록했다. | 댓글 생산 서비스와 알림 서비스의 연동 및 재발행·중복 검증에 적용한다. | [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11) 범위. 공유 브로커 적용과 공통 문서 반영은 후속 단계에서 추적한다. |
+| [PRD NTF-01](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/prd.md#68-알림--ntf) · [알림 API](https://github.com/louie-kury/louie-kury-document/blob/42d8fb94c67118ed35310282eebbad84cef6539a/docs/api/notifications.md) | 읽은 알림 정리 기준을 최초 읽은 시각부터 24시간으로, 내부 outbox 대기를 직전 실패 후 10초·1분·5분으로 정했다. | [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)은 정리와 재수신 중복 방지를 다룬다. 내부 outbox 발행과 재처리는 후속 이슈에서 검증한다. | 팀 합의 및 별도 공통 문서 PR 반영 대기. |
 
 [개발 워크플로우](WORKFLOW.md) · [README로 돌아가기](../README.md)

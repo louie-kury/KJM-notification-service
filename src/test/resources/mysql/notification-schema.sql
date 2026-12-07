@@ -20,3 +20,16 @@ CREATE TABLE notification (
         OR (target_type IS NOT NULL AND target_uuid IS NOT NULL)
     )
 ) ENGINE = InnoDB DEFAULT CHARACTER SET = utf8mb4;
+
+CREATE TABLE IF NOT EXISTS outbox (
+    id BIGINT NOT NULL AUTO_INCREMENT,
+    event_id CHAR(36) NOT NULL,
+    event_type VARCHAR(100) NOT NULL,
+    aggregate_uuid CHAR(36) NOT NULL,
+    payload JSON NOT NULL,
+    occurred_at DATETIME(6) NOT NULL,
+    published_at DATETIME(6) NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_outbox_event (event_id),
+    KEY idx_outbox_unpublished (published_at, id)
+) ENGINE = InnoDB DEFAULT CHARACTER SET = utf8mb4;

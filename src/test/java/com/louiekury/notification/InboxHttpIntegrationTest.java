@@ -2,15 +2,20 @@ package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
+import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.sql.Connection;
+import java.sql.SQLException;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -26,7 +31,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.config.FixedDelayTask;
+import org.springframework.scheduling.config.ScheduledTaskHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -35,8 +45,10 @@ import tools.jackson.databind.json.JsonMapper;
 import static com.louiekury.notification.InboxMysqlFixture.CREATED_AT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfEnvironmentVariable(named = "NOTIFICATION_TEST_JDBC_URL", matches = ".+")
@@ -49,6 +61,9 @@ class InboxHttpIntegrationTest {
     private static final String INTERNAL_TOKEN_HEADER = "X-Internal-Token";
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final HttpClient CLIENT = HttpClient.newHttpClient();
+    private static final Instant RETENTION_NOW = Instant.parse("2026-12-06T12:34:56Z");
+    private static final LocalDateTime RETENTION_CUTOFF = LocalDateTime.ofInstant(RETENTION_NOW, ZoneOffset.UTC)
+        .minusHours(24);
 
     private static ConfigurableApplicationContext server;
     private static InboxMysqlFixture database;
@@ -58,8 +73,9 @@ class InboxHttpIntegrationTest {
     private final String other = UUID.randomUUID().toString();
 
     @BeforeAll
-    static void startServer() {
+    static void startServer() throws Exception {
         database = InboxMysqlFixture.fromEnvironment();
+        database.prepareSchema();
         Map<String, Object> settings = Map.of(
             "server.address", "127.0.0.1",
             "server.port", "0",
@@ -73,7 +89,7 @@ class InboxHttpIntegrationTest {
         );
         server = new SpringApplicationBuilder(
             NotificationApplication.class, InboxMysqlWriteBarrier.class, SseTestDispatchBarrier.class,
-            SseTestWriteFailure.class)
+            SseTestWriteFailure.class, RetentionTestClock.class)
             .initializers(context -> context.getEnvironment().getPropertySources()
                 .addFirst(new MapPropertySource("inboxHttpIntegration", settings)))
             .run();
@@ -90,6 +106,120 @@ class InboxHttpIntegrationTest {
     @AfterEach
     void deleteFixtures() throws Exception {
         database.deleteRecipientFixtures(reader, other);
+    }
+
+    @Test
+    @DisplayName("예약 정리는 UTC 24시간 경계부터 읽은 알림을 삭제하고 미읽음과 SSE를 보존한다")
+    void scheduledPurgeHonorsReadTimeBoundary() throws Exception {
+        String expired = insertRead(reader, RETENTION_CUTOFF.minusSeconds(1));
+        String boundary = insertRead(reader, RETENTION_CUTOFF);
+        String recent = insertRead(reader, RETENTION_CUTOFF.plusSeconds(1));
+        String unread = database.insert(reader, null, CREATED_AT);
+        String otherExpired = insertRead(other, RETENTION_CUTOFF.minusHours(1));
+        String otherUnread = database.insert(other, null, CREATED_AT);
+
+        assertEquals(4, send("GET", INBOX, reader).success().path("totalElements").asInt());
+        assertEquals(2, send("GET", INBOX, other).success().path("totalElements").asInt());
+        assertEquals(1, unreadCount(reader));
+        assertEquals(1, unreadCount(other));
+
+        var scheduledTasks = server.getBean(ScheduledTaskHolder.class).getScheduledTasks();
+        assertEquals(1, scheduledTasks.size());
+        var task = assertInstanceOf(FixedDelayTask.class, scheduledTasks.iterator().next().getTask());
+        assertEquals(Duration.ofHours(1), task.getInitialDelayDuration());
+        assertEquals(Duration.ofHours(1), task.getIntervalDuration());
+
+        try (var stream = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(6), null)) {
+            task.getRunnable().run();
+            stream.assertQuiet();
+            stream.assertEnd(8);
+        }
+
+        send("PATCH", readPath(expired), reader).assertError(404, "NOT_FOUND");
+        send("PATCH", readPath(boundary), reader).assertError(404, "NOT_FOUND");
+        send("PATCH", readPath(otherExpired), other).assertError(404, "NOT_FOUND");
+        assertEquals(List.of(unread, recent), inboxIds(reader));
+        assertEquals(List.of(otherUnread), inboxIds(other));
+        assertEquals(RETENTION_CUTOFF.plusSeconds(1), database.readAt(recent));
+        assertNull(database.readAt(unread));
+        assertEquals(1, unreadCount(reader));
+        assertEquals(1, unreadCount(other));
+        assertEquals(0, purgeService().purgeExpired());
+    }
+
+    @Test
+    @DisplayName("겹치는 두 정리 실행이 500건을 넘는 삭제 대상만 중복 집계 없이 처리한다")
+    void concurrentPurgeProcessesMultipleBatches() throws Exception {
+        String first = insertRead(reader, RETENTION_CUTOFF.minusHours(1));
+        for (int row = 0; row < 500; row++) {
+            insertRead(reader, RETENTION_CUTOFF);
+        }
+        String recent = insertRead(reader, RETENTION_CUTOFF.plusSeconds(1));
+        String unread = database.insert(reader, null, CREATED_AT);
+
+        CompletableFuture<Long> firstPurge;
+        CompletableFuture<Long> secondPurge;
+        try (var lock = database.connect()) {
+            lock.setAutoCommit(false);
+            database.lock(lock, first);
+            firstPurge = CompletableFuture.supplyAsync(purgeService()::purgeExpired);
+            secondPurge = CompletableFuture.supplyAsync(purgeService()::purgeExpired);
+            database.awaitRowLockRequests(2);
+            lock.rollback();
+        }
+
+        assertEquals(501L, firstPurge.get(20, TimeUnit.SECONDS) + secondPurge.get(20, TimeUnit.SECONDS));
+        assertEquals(List.of(unread, recent), inboxIds(reader));
+        assertEquals(0, purgeService().purgeExpired());
+    }
+
+    @Test
+    @DisplayName("삭제 중 잠금 시간 초과가 발생하면 배치를 롤백하고 재실행으로 정리한다")
+    void retriesPurgeAfterBatchLockTimeout() throws Exception {
+        String first = insertRead(reader, RETENTION_CUTOFF.minusSeconds(1));
+        String blocked = insertRead(reader, RETENTION_CUTOFF);
+        String unread = database.insert(reader, null, CREATED_AT);
+
+        try (var lock = database.connect()) {
+            lock.setAutoCommit(false);
+            database.lock(lock, blocked);
+            var failure = assertThrows(DataAccessException.class, purgeService()::purgeExpired);
+            assertEquals(1205, assertInstanceOf(SQLException.class, failure.getMostSpecificCause()).getErrorCode());
+            assertEquals(RETENTION_CUTOFF.minusSeconds(1), database.readAt(first));
+            assertEquals(RETENTION_CUTOFF, database.readAt(blocked));
+            lock.rollback();
+        }
+
+        assertEquals(2, purgeService().purgeExpired());
+        assertEquals(List.of(unread), inboxIds(reader));
+        assertEquals(1, unreadCount(reader));
+    }
+
+    private String insertRead(String recipient, LocalDateTime readAt) throws SQLException {
+        String id = database.insert(recipient, null, CREATED_AT);
+        database.setReadAt(id, readAt);
+        return id;
+    }
+
+    private static List<String> inboxIds(String recipient) {
+        var content = send("GET", INBOX, recipient).success().path("content");
+        List<String> ids = new ArrayList<>();
+        for (var row : content) {
+            ids.add(row.path("notificationId").asString());
+        }
+        return ids;
+    }
+
+    private static PurgeReadNotificationsService purgeService() {
+        return server.getBean(PurgeReadNotificationsService.class);
+    }
+
+    static class RetentionTestClock {
+        @Bean
+        @Primary
+        Clock fixedRetentionClock() {
+            return Clock.fixed(RETENTION_NOW, ZoneOffset.UTC);
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.louiekury.notification;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
@@ -11,6 +13,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -18,14 +21,15 @@ record InboxMysqlFixture(String url, String user, String password) {
 
     static final LocalDateTime CREATED_AT = LocalDateTime.of(2026, 12, 3, 1, 0);
 
-    static InboxMysqlFixture fromEnvironment() {
-        String url = System.getenv("NOTIFICATION_TEST_JDBC_URL");
-        if (!url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/notification_test_[a-zA-Z0-9_]+(?:\\?.*)?")) {
+    InboxMysqlFixture {
+        if (url == null || !url.matches("jdbc:mysql://127\\.0\\.0\\.1:[0-9]+/notification_test_[a-zA-Z0-9_]+(?:\\?.*)?")) {
             throw new IllegalArgumentException("Use a dedicated loopback MySQL notification_test_* database");
         }
+    }
 
+    static InboxMysqlFixture fromEnvironment() {
         return new InboxMysqlFixture(
-            url,
+            System.getenv("NOTIFICATION_TEST_JDBC_URL"),
             requiredEnvironment("NOTIFICATION_TEST_DB_USER"),
             requiredEnvironment("NOTIFICATION_TEST_DB_PASSWORD")
         );
@@ -35,6 +39,45 @@ record InboxMysqlFixture(String url, String user, String password) {
         return DriverManager.getConnection(url, user, password);
     }
 
+    void prepareSchema() throws IOException, SQLException {
+        try (var connection = connect()) {
+            if (!hasTable(connection, "notification")) {
+                applySql("notification-schema.sql");
+            }
+            if (!hasTable(connection, "notification_event_receipt")) {
+                applySql("notification-retention.sql");
+            }
+        }
+    }
+
+    void applySql(String filename) throws IOException, SQLException {
+        String sql;
+        try (var stream = InboxMysqlFixture.class.getResourceAsStream("/mysql/" + filename)) {
+            if (stream == null) {
+                throw new IllegalArgumentException("Missing test schema SQL: " + filename);
+            }
+            sql = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        try (var connection = connect(); var statement = connection.createStatement()) {
+            for (String command : sql.split(";")) {
+                if (!command.isBlank()) {
+                    statement.executeUpdate(command);
+                }
+            }
+        }
+    }
+
+    private static boolean hasTable(Connection connection, String table) throws SQLException {
+        try (var query = connection.prepareStatement("""
+            SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?
+            """)) {
+            query.setString(1, table);
+            try (var rows = query.executeQuery()) {
+                return rows.next();
+            }
+        }
+    }
+
     String insert(String recipient, String target, LocalDateTime createdAt) throws SQLException {
         try (Connection connection = connect()) {
             return insert(connection, recipient, target, createdAt);
@@ -42,6 +85,19 @@ record InboxMysqlFixture(String url, String user, String password) {
     }
 
     String insert(Connection connection, String recipient, String target, LocalDateTime createdAt) throws SQLException {
+        String eventId = UUID.randomUUID().toString();
+        String id = insertNotification(connection, recipient, target, createdAt, eventId);
+        try (var statement = connection.prepareStatement(
+            "INSERT INTO notification_event_receipt (recipient_uuid, event_id) VALUES (?, ?)")) {
+            statement.setString(1, recipient);
+            statement.setString(2, eventId);
+            statement.executeUpdate();
+        }
+        return id;
+    }
+
+    String insertNotification(Connection connection, String recipient, String target, LocalDateTime createdAt,
+                              String eventId) throws SQLException {
         String id = UUID.randomUUID().toString();
         String sql = """
             INSERT INTO notification
@@ -52,7 +108,7 @@ record InboxMysqlFixture(String url, String user, String password) {
             statement.setString(1, id);
             statement.setString(2, recipient);
             statement.setString(3, UUID.randomUUID().toString());
-            statement.setString(4, UUID.randomUUID().toString());
+            statement.setString(4, eventId);
             if (target == null) {
                 statement.setNull(5, Types.VARCHAR);
                 statement.setNull(6, Types.CHAR);
@@ -99,6 +155,15 @@ record InboxMysqlFixture(String url, String user, String password) {
     LocalDateTime readAt(String id) throws SQLException {
         try (Connection connection = connect()) {
             return readAt(connection, id);
+        }
+    }
+
+    void setReadAt(String id, LocalDateTime readAt) throws SQLException {
+        try (var connection = connect();
+             var statement = connection.prepareStatement("UPDATE notification SET read_at = ? WHERE uuid = ?")) {
+            statement.setObject(1, readAt);
+            statement.setString(2, id);
+            assertEquals(1, statement.executeUpdate());
         }
     }
 
