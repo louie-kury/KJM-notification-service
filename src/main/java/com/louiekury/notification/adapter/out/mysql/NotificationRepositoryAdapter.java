@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -24,6 +25,7 @@ import com.louiekury.notification.application.port.out.NotificationRepositoryPor
 import com.louiekury.notification.application.port.out.NotificationRetentionPort;
 
 @Repository
+@DependsOn(NotificationSchemaConfiguration.VERIFICATION_BEAN)
 public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort,
         NotificationRetentionPort {
 

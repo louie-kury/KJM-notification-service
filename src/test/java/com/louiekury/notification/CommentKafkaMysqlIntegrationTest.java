@@ -346,6 +346,7 @@ class CommentKafkaMysqlIntegrationTest {
             throw new IllegalArgumentException("Use a dedicated loopback Kafka broker at 127.0.0.1");
         }
         database = InboxMysqlFixture.fromEnvironment();
+        database.prepareSchema();
         admin = Admin.create(Map.of("bootstrap.servers", bootstrap));
         admin.createTopics(List.of(
                 new NewTopic(topic, 1, (short) 1),

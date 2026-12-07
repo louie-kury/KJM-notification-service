@@ -4,23 +4,23 @@
 
 ## 현재 단계
 
-3단계에서 Flyway V1의 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
+3단계에서 `notification` 테이블을 사용해 본인 알림 목록, 미읽음 수, 개별 읽음, 모두 읽음 API를 제공한다. 이슈 #7에서는 Eureka 등록과 Gateway가 전달하는 내부 신원의 수신 검증을 추가했다. [알림함 이슈 #5](https://github.com/louie-kury/KJM-notification-service/issues/5) · [Gateway 연동 이슈 #7](https://github.com/louie-kury/KJM-notification-service/issues/7)
 
 5단계에서는 최상위 댓글 등록 이벤트를 Kafka에서 읽어 게시글 작성자의 알림을 저장한다. Kafka 소비는 기본 비활성이다. [댓글 이벤트 계약](docs/notification.md#kafka-댓글-등록-이벤트) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
 
 6단계에서는 단일 알림 인스턴스에서 댓글 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
 
-7단계에서는 최초 읽은 시각부터 UTC 기준 24시간이 지난 알림을 정리한다. Flyway V2는 기존 알림의 수신자·이벤트 키를 이관해 정리 후 같은 이벤트가 들어와도 알림이 다시 생성되지 않게 한다. [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)
+7단계에서는 최초 읽은 시각부터 UTC 기준 24시간이 지난 알림을 정리한다. 기존 알림의 수신자·이벤트 키는 `notification_event_receipt`에 이관해 정리 후 같은 이벤트가 들어와도 알림이 다시 생성되지 않게 한다. [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)
 
 ## 로컬 기동
 
 JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사용하며, 포함된 Gradle Wrapper가 Gradle 9.9.2를 실행한다.
 
-1. 격리된 로컬 MySQL에서 관리자로 빈 데이터베이스를 만들고, 미리 만든 로컬 접속 사용자에게 해당 데이터베이스 권한을 부여한다. 아래의 사용자와 접속 호스트는 로컬 계정에 맞춰 바꾼다.
+1. 격리된 로컬 MySQL에서 관리자로 `svc_notification`을 만들고 팀 공용 저장소의 알림 스키마 SQL을 적용한다. 설치 결과는 `notification`, `notification_event_receipt`와 [기동 확인](#기동-확인)의 제약·인덱스를 포함해야 한다. 앱의 로컬 접속 계정에는 아래 데이터 읽기·쓰기 권한을 부여한다. 사용자와 접속 호스트는 로컬 계정에 맞춘다. [팀 공용 저장소](https://github.com/louie-kury/docker-compose)
 
    ```sql
    CREATE DATABASE svc_notification CHARACTER SET utf8mb4;
-   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX
+   GRANT SELECT, INSERT, UPDATE, DELETE
        ON `svc\_notification`.* TO 'notification_local'@'127.0.0.1';
    ```
 
@@ -52,13 +52,9 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 ## 기동 확인
 
 - [OpenAPI JSON](http://127.0.0.1:8080/api/docs)은 프로필 지정 없이 열린다. 서비스의 독립 [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html)는 `local`·`dev` 프로필에서 열린다.
-- 빈 DB에서 앱을 처음 기동하면 Flyway가 V1과 V2를 순서대로 적용한다. 같은 DB에 앱을 재기동한 뒤 아래 쿼리로 V1·V2 성공 이력, 설치 순서·체크섬과 테이블 정의가 유지되는지 확인한다.
+- 알림 스키마는 팀 공용 저장소의 SQL로 관리한다. 앱은 기동 중 두 테이블의 구조·키, `(read_at, id)` 정리 인덱스, 기존 알림의 중복 방지 키 누락 0건을 읽기 전용으로 확인한다. 검사를 통과하면 `Verified the externally managed notification schema` 로그를 남긴다. 필요한 구조나 중복 방지 키가 빠져 있으면 기동을 중단한다. 아래 쿼리로 실제 테이블 정의를 확인한다.
 
   ```sql
-  SELECT installed_rank, version, type, checksum, success
-  FROM svc_notification.flyway_schema_history
-  WHERE version IN ('1', '2')
-  ORDER BY installed_rank;
   SHOW CREATE TABLE svc_notification.notification;
   SHOW CREATE TABLE svc_notification.notification_event_receipt;
   ```
@@ -126,9 +122,17 @@ docker compose config --services
 docker compose ps
 ```
 
-- 팀에서 미리 구성한 `svc_notification`에 Flyway 이력이 없으면, 팀 스키마 호환 코드와 V1만 담은 이미지는 `notification`과 `outbox`의 존재 및 `notification`의 구조·제약을 검사한다. 호환되면 기존 테이블을 사용하고 `Verified the externally managed svc_notification schema` 로그를 남긴다. V2를 포함한 이미지는 Flyway 이력이 생기기 전까지 기동을 중단한다.
-- 기존 팀 DB의 V2 배포 전 스키마 차이와 이관 시점을 DB 담당자와 합의한다. `baseline 1`은 기존 스키마를 버전 1로 기록하므로 `target_type`과 `target_uuid`는 기존 `NOT NULL` 정의를 따른다. V2 이관부터 전환 완료까지는 구버전 앱의 쓰기로 중복 방지 키가 누락되지 않도록 DB 담당자와 조율한다.
-- 승인된 이관을 마치면 V2 성공 이력, `notification_event_receipt` 테이블, 기존 알림의 중복 방지 키 누락 여부를 확인한다. 팀 초기화 SQL로 만든 격리 MySQL에서는 `baseline 1`, V2 적용, `validate`, 기존 알림·outbox 보존과 키 이관을 확인했다. 실제 팀 DB 이관과 서버 배포는 확인 전이다. [확인 쿼리](#기동-확인)
+- 새 앱의 기동을 확인하기 전에 DB 담당자가 팀 공용 저장소에서 승인된 변경 SQL을 `svc_notification`에 적용한다. 변경은 `notification_event_receipt` 생성, 기존 수신자·이벤트 키 이관, `notification`의 `(read_at, id)` 정리 인덱스 추가 순서다. 이관 시작부터 새 버전 전환 완료까지 구버전 앱의 알림 쓰기가 일시 중지되는 시점을 DB 담당자와 조율한다. [팀 공용 저장소](https://github.com/louie-kury/docker-compose)
+- 이관 후 아래 조회가 `0`을 반환하는지, 대상의 테이블 정의가 준비됐는지 확인한다. 실제 서버에서 사용하는 이미지 태그와 다이제스트를 대조하고, 앱의 스키마 확인 로그를 확인한다. 실제 팀 DB 이관과 서버 배포는 확인 전이다. [테이블 정의 확인](#기동-확인)
+
+  ```sql
+  SELECT COUNT(*) AS missing_receipts
+  FROM svc_notification.notification AS n
+  LEFT JOIN svc_notification.notification_event_receipt AS r
+    ON r.recipient_uuid = n.recipient_uuid AND r.event_id = n.event_id
+  WHERE r.event_id IS NULL;
+  ```
+
 - Eureka에 `GET /eureka/apps/NOTIFICATION-SERVICE`를 `Accept: application/json`으로 요청한다. 응답의 `application.instance`에서 이번에 배포한 인스턴스를 찾아 `status`가 `UP`인지 확인하고, 해당 인스턴스의 `hostName`과 `port.$` 값을 기록한다.
 - Gateway와 같은 Docker 네트워크에서 위 응답의 두 값을 사용해 `GET http://<hostName>:<port>/api/notifications/unread-count`를 인증 헤더 없이 호출한다. 실제 호출 주소와 HTTP 상태를 기록한다. 기대 결과는 `401 Unauthorized`이며, 이름 해석이나 연결에 실패하면 등록 주소를 통한 검증은 실패다.
 
@@ -166,11 +170,13 @@ docker compose ps
    }
    ```
 
-`NOTIFICATION_TEST_JDBC_URL`을 지정하면 통합 테스트가 V1·V2를 적용하고 루프백 HTTP 서버에 테스트 키로 서명한 JWT를 보낸다. 서비스의 내부 신원 검증을 거쳐 두 계정 격리, 유효하지 않은 신원에 대한 401, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다. 정리 테스트는 24시간 경계, 미읽음 보존, 겹치는 정리 실행과 배치 실패 후 재시도를 확인한다.
+`NOTIFICATION_TEST_JDBC_URL`을 지정하면 테스트가 전용 DB에 테스트용 SQL을 적용하고, 루프백 HTTP 서버에 테스트 키로 서명한 JWT를 보낸다. 서비스의 내부 신원 검증을 거쳐 두 계정 격리, 유효하지 않은 신원에 대한 401, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다. 정리 테스트는 24시간 경계, 미읽음 보존, 겹치는 정리 실행과 배치 실패 후 재시도를 확인한다.
 
 `NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛴다.
 
-V1에서 V2로 이관하는 테스트는 `NOTIFICATION_TEST_MIGRATION_JDBC_URL`에 루프백의 빈 `notification_test_retention_upgrade` 스키마를 지정한다. 알림함 통합 테스트와 같은 계정에 이 스키마의 `DROP` 권한도 부여한다. 테스트가 종료되면 Flyway가 이 전용 스키마를 정리한다. 두 JDBC URL 중 하나라도 빠지면 이관 테스트를 건너뛴다.
+기존 알림의 키 이관을 검증하려면 `NOTIFICATION_TEST_MIGRATION_JDBC_URL`에 루프백의 빈 `notification_test_retention_upgrade` 스키마를 지정한다. 알림함 통합 테스트와 같은 계정에 이 스키마의 `DROP` 권한도 부여한다. 이관 테스트에서 전용 테스트 테이블 생성·이관·정리를 수행한다. 두 JDBC URL 중 하나라도 빠지면 이관 테스트를 건너뛴다.
+
+팀 스키마 기동 검증에는 별도의 루프백 `svc_notification`을 두 개 준비한다. `NOTIFICATION_TEST_TEAM_SCHEMA_URL`은 최신 팀 스키마를 적용한 DB, `NOTIFICATION_TEST_TEAM_SCHEMA_INCOMPLETE_URL`은 변경 SQL을 적용하기 전 DB를 가리킨다. 두 환경의 `NOTIFICATION_TEST_DB_USER`·`NOTIFICATION_TEST_DB_PASSWORD`는 읽기 전용 계정을 지정한다. 각 URL의 테스트는 해당 변수를 지정했을 때 실행한다.
 
 ## Kafka와 MySQL 통합 테스트
 

@@ -73,8 +73,9 @@ class InboxHttpIntegrationTest {
     private final String other = UUID.randomUUID().toString();
 
     @BeforeAll
-    static void startServer() {
+    static void startServer() throws Exception {
         database = InboxMysqlFixture.fromEnvironment();
+        database.prepareSchema();
         Map<String, Object> settings = Map.of(
             "server.address", "127.0.0.1",
             "server.port", "0",

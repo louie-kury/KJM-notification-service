@@ -1,11 +1,11 @@
 package com.louiekury.notification;
 
+import java.io.IOException;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
-import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -20,17 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class NotificationRetentionMysqlMigrationTest {
 
     @Test
-    @DisplayName("빈 DB에 V1을 적용한 후 V2로 승격하면 기존 알림과 수신자별 이벤트 키를 보존한다")
-    void upgradesV1NotificationsAndBackfillsEventReceipts() throws SQLException {
+    @DisplayName("보관 SQL을 적용하면 기존 알림과 수신자별 이벤트 키를 보존한다")
+    void appliesRetentionSqlAndBackfillsEventReceipts() throws IOException, SQLException {
         var database = migrationDatabase();
         assertEmptyDatabase(database);
-        var version1 = Flyway.configure().dataSource(database.url(), database.user(), database.password())
-            .target("1").load();
-        var latest = Flyway.configure().dataSource(database.url(), database.user(), database.password())
-            .cleanDisabled(false).load();
 
         try {
-            assertEquals(1, version1.migrate().migrationsExecuted);
+            database.applySql("notification-schema.sql");
             String eventId = UUID.randomUUID().toString();
             String reader = UUID.randomUUID().toString();
             String other = UUID.randomUUID().toString();
@@ -39,13 +35,15 @@ class NotificationRetentionMysqlMigrationTest {
             String unread = seedNotification(database, other, eventId);
             database.setReadAt(read, readAt);
 
-            latest.migrate();
+            database.applySql("notification-retention.sql");
 
             assertEquals(Set.of(reader, other), receiptRecipients(database, eventId));
             assertEquals(readAt, database.readAt(read));
             assertNull(database.readAt(unread));
         } finally {
-            latest.clean();
+            try (var connection = database.connect(); var statement = connection.createStatement()) {
+                statement.executeUpdate("DROP TABLE IF EXISTS notification_event_receipt, outbox, notification");
+            }
         }
     }
 
@@ -71,14 +69,9 @@ class NotificationRetentionMysqlMigrationTest {
 
     private static String seedNotification(InboxMysqlFixture database, String recipient, String eventId)
         throws SQLException {
-        String id = database.insert(recipient, null, CREATED_AT);
-        try (var connection = database.connect();
-             var statement = connection.prepareStatement("UPDATE notification SET event_id = ? WHERE uuid = ?")) {
-            statement.setString(1, eventId);
-            statement.setString(2, id);
-            assertEquals(1, statement.executeUpdate());
+        try (var connection = database.connect()) {
+            return database.insertNotification(connection, recipient, null, CREATED_AT, eventId);
         }
-        return id;
     }
 
     private static Set<String> receiptRecipients(InboxMysqlFixture database, String eventId) throws SQLException {
