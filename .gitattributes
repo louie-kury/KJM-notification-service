@@ -1,2 +1,5 @@
 gradlew text eol=lf
 gradlew.bat text eol=crlf
+
+deploy/** text eol=lf
+.github/workflows/*.yml text eol=lf
