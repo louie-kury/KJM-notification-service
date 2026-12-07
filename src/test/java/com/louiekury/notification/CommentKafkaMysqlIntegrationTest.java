@@ -4,6 +4,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.AppenderBase;
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
+import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -11,6 +12,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -101,14 +103,20 @@ class CommentKafkaMysqlIntegrationTest {
             }
         }
         if (!eventIds.isEmpty()) {
-            try (var connection = database.connect();
-                 var statement = connection.prepareStatement("DELETE FROM notification WHERE event_id = ?")) {
-                for (String eventId : eventIds) {
-                    statement.setString(1, eventId);
-                    statement.addBatch();
-                }
-                statement.executeBatch();
+            try (var connection = database.connect()) {
+                deleteEventFixtures(connection, "DELETE FROM notification WHERE event_id = ?");
+                deleteEventFixtures(connection, "DELETE FROM notification_event_receipt WHERE event_id = ?");
             }
+        }
+    }
+
+    private void deleteEventFixtures(Connection connection, String sql) throws SQLException {
+        try (var statement = connection.prepareStatement(sql)) {
+            for (String eventId : eventIds) {
+                statement.setString(1, eventId);
+                statement.addBatch();
+            }
+            statement.executeBatch();
         }
     }
 
@@ -135,6 +143,36 @@ class CommentKafkaMysqlIntegrationTest {
         var persisted = onlyNotification(event);
         assertEquals(original.id(), persisted.id());
         assertEquals(READ_AT, persisted.readAt());
+    }
+
+    @Test
+    @DisplayName("읽은 알림을 정리한 뒤 같은 Kafka 이벤트를 소비해도 알림이나 SSE가 생기지 않는다")
+    void doesNotRecreatePurgedNotificationsOnRedelivery() throws Exception {
+        start(WebApplicationType.SERVLET, 1_048_588);
+        String origin = "http://127.0.0.1:" + application.getEnvironment().getRequiredProperty("local.server.port");
+        Event event = event(false);
+        try (var recipient = SseTestStream.open(origin, event.recipient(), Instant.now().plusSeconds(55), null)) {
+            var first = send(event.post(), event.json(1));
+            awaitCommit(first);
+            recipient.assertChange();
+            var original = onlyNotification(event);
+            assertEquals(1, receiptCount(event));
+            database.setReadAt(original.id(), LocalDateTime.now(ZoneOffset.UTC).minusDays(2).withNano(0));
+
+            assertEquals(1, application.getBean(PurgeReadNotificationsService.class).purgeExpired());
+            assertTrue(notifications(event).isEmpty());
+            assertEquals(1, receiptCount(event));
+            recipient.assertQuiet();
+
+            var replay = send(event.post(), event.json(1));
+            assertTrue(replay.offset() > first.offset());
+            awaitCommit(replay);
+            assertEquals(0L, dltEndOffset());
+            assertTrue(notifications(event).isEmpty());
+            assertEquals(0, database.unreadCount(event.recipient()));
+            assertEquals(1, receiptCount(event));
+            recipient.assertQuiet();
+        }
     }
 
     @Test
@@ -199,10 +237,12 @@ class CommentKafkaMysqlIntegrationTest {
             await("MySQL did not release the first timed-out lock request", () -> !hasRowLockWait());
             assertNotProcessed(sent);
             assertTrue(notifications(event).isEmpty());
+            assertEquals(0, receiptCount(event));
             lock.rollback();
         }
         awaitCommit(sent);
         assertEquals(event.recipient(), onlyNotification(event).recipient());
+        assertEquals(1, receiptCount(event));
         assertEquals(0L, dltEndOffset());
     }
 
@@ -458,13 +498,21 @@ class CommentKafkaMysqlIntegrationTest {
         return found.get(0);
     }
 
-    private void setRead(String id) throws SQLException {
-        try (var connection = database.connect();
-             var statement = connection.prepareStatement("UPDATE notification SET read_at = ? WHERE uuid = ?")) {
-            statement.setObject(1, READ_AT);
-            statement.setString(2, id);
-            assertEquals(1, statement.executeUpdate());
+    private int receiptCount(Event event) throws SQLException {
+        try (var connection = database.connect(); var query = connection.prepareStatement("""
+            SELECT COUNT(*) FROM notification_event_receipt WHERE recipient_uuid = ? AND event_id = ?
+            """)) {
+            query.setString(1, event.recipient());
+            query.setString(2, event.id());
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                return rows.getInt(1);
+            }
         }
+    }
+
+    private void setRead(String id) throws SQLException {
+        database.setReadAt(id, READ_AT);
     }
 
     private Event event(boolean self) {

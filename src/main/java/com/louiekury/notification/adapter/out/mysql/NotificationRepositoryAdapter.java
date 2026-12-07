@@ -14,13 +14,18 @@ import org.springframework.dao.support.DataAccessUtils;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.louiekury.notification.application.port.in.dto.NotificationResultDto;
 import com.louiekury.notification.application.port.out.CommentNotificationWritePort;
 import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
+import com.louiekury.notification.application.port.out.NotificationRetentionPort;
 
 @Repository
-public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort {
+public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort,
+        NotificationRetentionPort {
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -36,26 +41,22 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
                 .addValue("postId", postId.toString()).addValue("createdAt", createdAt);
         try {
             jdbc.update("""
-                    INSERT INTO notification (
-                        uuid, recipient_uuid, actor_uuid, event_id, type, title, content,
-                        target_type, target_uuid, read_at, created_at
-                    ) VALUES (
-                        :notificationId, :recipientId, :actorId, :eventId, 'COMMENT', '새 댓글',
-                        '게시글에 새 댓글이 달렸습니다.', 'POST', :postId, NULL, :createdAt
-                    )
+                    INSERT INTO notification_event_receipt (recipient_uuid, event_id)
+                    VALUES (:recipientId, :eventId)
                     """, parameters);
-            return true;
         } catch (DuplicateKeyException exception) {
-            // A locking read checks the current row even if the transaction has an older snapshot.
-            if (!jdbc.queryForList("""
-                    SELECT 1 FROM notification
-                    WHERE recipient_uuid = :recipientId AND event_id = :eventId
-                    FOR SHARE
-                    """, parameters, Integer.class).isEmpty()) {
-                return false;
-            }
-            throw exception;
+            return false;
         }
+        jdbc.update("""
+                INSERT INTO notification (
+                    uuid, recipient_uuid, actor_uuid, event_id, type, title, content,
+                    target_type, target_uuid, read_at, created_at
+                ) VALUES (
+                    :notificationId, :recipientId, :actorId, :eventId, 'COMMENT', '새 댓글',
+                    '게시글에 새 댓글이 달렸습니다.', 'POST', :postId, NULL, :createdAt
+                )
+                """, parameters);
+        return true;
     }
 
     @Override
@@ -120,6 +121,17 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
                 WHERE recipient_uuid = :recipientId AND id IN (:ids) AND read_at IS NULL
                 ORDER BY id
                 """, params(recipientId).addValue("ids", ids).addValue("readAt", readAt));
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
+    public int deleteReadNotifications(LocalDateTime cutoff, int batchSize) {
+        return jdbc.update("""
+                DELETE FROM notification
+                WHERE read_at <= :cutoff
+                ORDER BY read_at, id
+                LIMIT :batchSize
+                """, new MapSqlParameterSource("cutoff", cutoff).addValue("batchSize", batchSize));
     }
 
     private static MapSqlParameterSource params(UUID recipientId) {

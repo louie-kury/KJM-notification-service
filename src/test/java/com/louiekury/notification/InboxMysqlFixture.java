@@ -11,6 +11,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -99,6 +100,15 @@ record InboxMysqlFixture(String url, String user, String password) {
     LocalDateTime readAt(String id) throws SQLException {
         try (Connection connection = connect()) {
             return readAt(connection, id);
+        }
+    }
+
+    void setReadAt(String id, LocalDateTime readAt) throws SQLException {
+        try (var connection = connect();
+             var statement = connection.prepareStatement("UPDATE notification SET read_at = ? WHERE uuid = ?")) {
+            statement.setObject(1, readAt);
+            statement.setString(2, id);
+            assertEquals(1, statement.executeUpdate());
         }
     }
 
