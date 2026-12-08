@@ -1,9 +1,11 @@
 package com.louiekury.notification.adapter.in.web.security;
 
+import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jwt.JWTClaimsSet;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.Date;
 import java.util.List;
 import java.util.UUID;
@@ -36,6 +38,44 @@ class GatewayIdentityVerifierTest {
         var identity = verifier.verify(ACCOUNT, token).orElseThrow();
         assertEquals(UUID.fromString(ACCOUNT), identity.accountId());
         assertEquals(NOW.plusSeconds(60), identity.expiresAt());
+    }
+
+    @ParameterizedTest(name = "{0}바이트 키의 {1} 서명")
+    @MethodSource("supportedSigningKeys")
+    @DisplayName("Gateway 키 길이에 맞는 HMAC 서명에서 계정 UUID를 반환한다")
+    void acceptsGatewaySignatureAtKeyLengthBoundaries(int keyLength, JWSAlgorithm algorithm) {
+        byte[] key = GatewayTestToken.newKey(keyLength);
+        var verifier = new GatewayIdentityVerifier(Base64.getEncoder().encodeToString(key), CLOCK);
+        String token = GatewayTestToken.sign(claims().build(), key, algorithm);
+
+        var identity = verifier.verify(ACCOUNT, token).orElseThrow();
+        assertEquals(UUID.fromString(ACCOUNT), identity.accountId());
+    }
+
+    static List<Arguments> supportedSigningKeys() {
+        return List.of(
+            Arguments.of(32, JWSAlgorithm.HS256),
+            Arguments.of(47, JWSAlgorithm.HS256),
+            Arguments.of(48, JWSAlgorithm.HS384),
+            Arguments.of(63, JWSAlgorithm.HS384),
+            Arguments.of(64, JWSAlgorithm.HS512),
+            Arguments.of(88, JWSAlgorithm.HS512)
+        );
+    }
+
+    @Test
+    @DisplayName("88바이트 키가 같아도 HS256 또는 HS384로 서명한 토큰은 거부한다")
+    void rejectsOtherAlgorithmsForAn88ByteKey() {
+        byte[] key = GatewayTestToken.newKey(88);
+        var verifier = new GatewayIdentityVerifier(Base64.getEncoder().encodeToString(key), CLOCK);
+        JWTClaimsSet validClaims = claims().build();
+
+        assertAll(
+            () -> assertTrue(verifier.verify(ACCOUNT, GatewayTestToken.sign(validClaims, key, JWSAlgorithm.HS256))
+                .isEmpty()),
+            () -> assertTrue(verifier.verify(ACCOUNT, GatewayTestToken.sign(validClaims, key, JWSAlgorithm.HS384))
+                .isEmpty())
+        );
     }
 
     @ParameterizedTest(name = "{0}")
@@ -85,9 +125,12 @@ class GatewayIdentityVerifierTest {
     @Test
     @DisplayName("길이 또는 형식이 잘못된 내부 서명 키 설정은 거부한다")
     void rejectsInvalidConfiguredKey() {
+        String shortKey = Base64.getEncoder().encodeToString(new byte[31]);
+
         assertAll(
             () -> assertThrows(IllegalArgumentException.class, () -> new GatewayIdentityVerifier("invalid!", CLOCK)),
-            () -> assertThrows(IllegalArgumentException.class, () -> new GatewayIdentityVerifier("YQ==", CLOCK))
+            () -> assertThrows(IllegalArgumentException.class, () -> new GatewayIdentityVerifier("YQ==", CLOCK)),
+            () -> assertThrows(IllegalArgumentException.class, () -> new GatewayIdentityVerifier(shortKey, CLOCK))
         );
     }
 

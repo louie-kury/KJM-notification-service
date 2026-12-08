@@ -13,7 +13,7 @@ import java.util.Date;
 
 public final class GatewayTestToken {
 
-    private static final byte[] SIGNING_KEY = newKey();
+    private static final byte[] SIGNING_KEY = newKey(32);
     public static final String ENCODED_SECRET = Base64.getEncoder().encodeToString(SIGNING_KEY);
 
     private GatewayTestToken() {
@@ -38,15 +38,15 @@ public final class GatewayTestToken {
     }
 
     static String sign(JWTClaimsSet claims) {
-        return sign(claims, SIGNING_KEY);
+        return sign(claims, SIGNING_KEY, JWSAlgorithm.HS256);
     }
 
     static String signWithOtherKey(JWTClaimsSet claims) {
-        return sign(claims, newKey());
+        return sign(claims, newKey(32), JWSAlgorithm.HS256);
     }
 
-    private static String sign(JWTClaimsSet claims, byte[] key) {
-        SignedJWT token = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), claims);
+    static String sign(JWTClaimsSet claims, byte[] key, JWSAlgorithm algorithm) {
+        SignedJWT token = new SignedJWT(new JWSHeader(algorithm), claims);
         try {
             token.sign(new MACSigner(key));
             return token.serialize();
@@ -55,8 +55,8 @@ public final class GatewayTestToken {
         }
     }
 
-    private static byte[] newKey() {
-        byte[] key = new byte[32];
+    static byte[] newKey(int keyLength) {
+        byte[] key = new byte[keyLength];
         new SecureRandom().nextBytes(key);
         return key;
     }
