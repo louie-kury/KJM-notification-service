@@ -23,7 +23,8 @@ final class GatewayIdentityVerifier {
 
     private static final Duration MAX_TOKEN_LIFETIME = Duration.ofSeconds(60);
     private static final Duration ISSUED_AT_SKEW = Duration.ofSeconds(5);
-    private static final String INVALID_SECRET = "NOTIFICATION_INTERNAL_TOKEN_SECRET must encode 32 bytes in Base64";
+    private static final String INVALID_SECRET =
+        "NOTIFICATION_INTERNAL_TOKEN_SECRET must encode at least 32 bytes in Base64";
 
     private final Clock clock;
     private final NimbusJwtDecoder decoder;
@@ -76,13 +77,27 @@ final class GatewayIdentityVerifier {
         } catch (IllegalArgumentException invalidBase64) {
             throw new IllegalArgumentException(INVALID_SECRET);
         }
-        if (secret.length != 32) {
+        if (secret.length < 32) {
             throw new IllegalArgumentException(INVALID_SECRET);
         }
 
+        // Gateway의 JJWT 서명 키 선택과 같은 길이 기준을 적용한다.
+        MacAlgorithm macAlgorithm;
+        String keyAlgorithm;
+        if (secret.length >= 64) {
+            macAlgorithm = MacAlgorithm.HS512;
+            keyAlgorithm = "HmacSHA512";
+        } else if (secret.length >= 48) {
+            macAlgorithm = MacAlgorithm.HS384;
+            keyAlgorithm = "HmacSHA384";
+        } else {
+            macAlgorithm = MacAlgorithm.HS256;
+            keyAlgorithm = "HmacSHA256";
+        }
+
         NimbusJwtDecoder decoder = NimbusJwtDecoder
-                .withSecretKey(new SecretKeySpec(secret, "HmacSHA256"))
-                .macAlgorithm(MacAlgorithm.HS256)
+                .withSecretKey(new SecretKeySpec(secret, keyAlgorithm))
+                .macAlgorithm(macAlgorithm)
                 .build();
         var defaultClaims = MappedJwtClaimSetConverter.withDefaults(Map.of());
         decoder.setClaimSetConverter(claims -> {
