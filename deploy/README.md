@@ -18,20 +18,20 @@
 
 ## 설정을 바꾸는 방법
 
-`deploy/service.yml` 에 컨테이너로 넣을 키를 적습니다. 값 자리는 `${변수이름}` 입니다. 배포할 때 GitHub Actions Environment `dev` 또는 `prod` 의 같은 이름 변수나 secret 이 그 자리에 들어갑니다. 비밀번호는 secret 으로 둡니다.
+`deploy/service.yml`은 배포 단계에서 환경변수로 전달한 값을 컨테이너 설정에 사용합니다. 비밀번호는 GitHub Actions Environment Secret으로 관리합니다.
 
-로컬 테스트는 저장소 루트의 `.env` 를 사용합니다. `.env.example` 을 `.env` 로 복사한 뒤 값을 채우고, 저장소 루트에서 다음을 실행합니다.
+배포 단계에서 값이 전달되지 않으면 `:-`로 지정한 기본값을 사용합니다. `:?`로 지정한 필수 값이 없으면 배포 설정 해석이 실패합니다.
 
-```bash
-docker compose --env-file .env -f deploy/service.yml up
-```
-
-`.env` 는 커밋하지 않습니다. yml 에 `:-기본값` 이 있는 키는 `.env` 와 Actions 변수가 모두 없으면 그 기본값을 씁니다. `:?` 인 키는 값이 없으면 배포가 멈춥니다.
-
-이 서비스의 변수는 `SPRING_PROFILES_ACTIVE` 입니다. 비밀값으로 채우는 이름은 `DATA_SERVER_HOST`, `MYSQL_PORT`, `JWT_SECRET`, `INTERNAL_AUTH_SECRET`, `REMOTE_DB_USER`, `REMOTE_DB_PASSWORD` 입니다. 비어 있어도 되는 값은 없음 입니다.
+이 서비스의 변수는 `SPRING_PROFILES_ACTIVE`입니다. 비밀값으로 채우는 이름은 `DATA_SERVER_HOST`, `MYSQL_PORT`, `JWT_SECRET`, `INTERNAL_AUTH_SECRET`, `REMOTE_DB_USER`, `REMOTE_DB_PASSWORD`입니다. 개발 환경에서 Gateway 내부 인증을 연동할 때는 `NOTIFICATION_INTERNAL_TOKEN_SECRET`도 설정합니다.
 
 배포는 이 저장소의 `deploy/service.yml` 만 사용하고, 네트워크 `louiekury-network` 에 붙습니다. 프로젝트 이름은 `deploy-service` 입니다. 바꾸려면 변수 `COMPOSE_PROJECT_NAME`, `DOCKER_NETWORK` 를 둡니다.
 
+## 개발 내부 토큰 Secret 전환
+
+GitHub Actions Environment `dev`의 `NOTIFICATION_INTERNAL_TOKEN_SECRET`에 Gateway가 실제 서명에 쓰는 키 원문을 저장합니다. 기존 `deploy-dev` 배포 단계는 이 Secret을 환경변수로 읽고 `deploy/service.yml`을 통해 알림 컨테이너에 전달합니다. 운영 워크플로의 배포 단계는 이 Secret을 전달하지 않습니다. [키 입력과 검증 규칙](../docs/notification.md#gateway-내부-신원)
+
+`dev`에 PR을 머지하면 자동으로 이미지가 게시되고 개발 배포가 시작됩니다. 머지 전에 배포 담당자와 적용할 이미지 커밋·태그 및 Secret 교체 시점을 맞춰 새 이미지에 원문이 전달되도록 합니다. Base64 방식을 쓰는 이전 이미지로 롤백할 때는 같은 유효 키의 Base64 값과 이전 이미지를 한 쌍으로 복원합니다. 두 설정의 적용 순서를 보장할 수 없으면 개발 반영을 보류합니다.
+
 ## 배포 확인
 
-Actions 에서 개발 PC 배포 또는 운영 EC2 배포가 성공했는지 확인합니다. 실패 로그에는 비어 있는 키 이름만 나오고 값은 나오지 않습니다.
+Actions에서 대상 커밋의 개발 PC 배포 또는 운영 EC2 배포가 성공했는지 확인합니다. 개발 환경에서 Gateway와 알림의 키 바이트 일치 여부를 확인한 뒤, 승인된 계정으로 로그인하고 `GET /notification-service/api/notifications/unread-count`가 `200`과 숫자 `data.unreadCount`를 반환하는지 확인합니다. 검증 기록에는 Secret과 토큰 대신 일치 여부와 응답 결과를 남깁니다.

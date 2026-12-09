@@ -85,7 +85,8 @@ class InboxHttpIntegrationTest {
             "spring.datasource.hikari.connection-init-sql", "SET SESSION innodb_lock_wait_timeout = 8",
             "eureka.client.enabled", false,
             "notification.stream.max-connections", 3,
-            "notification.gateway.internal-token-secret", GatewayTestToken.ENCODED_SECRET
+            "fixture", "replacement",
+            "NOTIFICATION_INTERNAL_TOKEN_SECRET", GatewayTestToken.RAW_SECRET
         );
         server = new SpringApplicationBuilder(
             NotificationApplication.class, InboxMysqlWriteBarrier.class, SseTestDispatchBarrier.class,

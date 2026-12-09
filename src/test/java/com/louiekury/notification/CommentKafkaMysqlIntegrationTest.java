@@ -371,7 +371,7 @@ class CommentKafkaMysqlIntegrationTest {
             Map.entry("notification.kafka.group-id", group),
             Map.entry("server.port", "0"),
             Map.entry("server.address", "127.0.0.1"),
-            Map.entry("notification.gateway.internal-token-secret", GatewayTestToken.ENCODED_SECRET),
+            Map.entry("notification.gateway.internal-token-secret", GatewayTestToken.RAW_SECRET),
             Map.entry("eureka.client.enabled", false));
         application = new SpringApplicationBuilder(NotificationApplication.class)
             .web(web)
