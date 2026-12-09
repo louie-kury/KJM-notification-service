@@ -92,7 +92,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
    curl.exe -fsS -H 'Accept: application/json' http://127.0.0.1:8761/eureka/apps/NOTIFICATION-SERVICE
    ```
 
-3. Gateway 연동 환경에서는 Gateway가 알림 서비스용 서명에 사용하는 32바이트 키를 Base64로 인코딩해 `NOTIFICATION_INTERNAL_TOKEN_SECRET`으로 주입한다. 키가 비어 있으면 알림함 API는 `401 UNAUTHORIZED`를 반환하며, 설정한 키가 유효하지 않으면 앱 기동이 실패한다. [내부 신원 수신 계약](docs/notification.md#gateway-내부-신원)
+3. Gateway 연동 환경에서는 Gateway가 알림 내부 토큰 서명에 쓰는 키 원문을 `NOTIFICATION_INTERNAL_TOKEN_SECRET`으로 주입한다. 알림 서비스는 원문을 UTF-8 바이트로 읽는다. 값이 비어 있거나 설정되지 않으면 앱은 기동하고 알림함 API는 `401 UNAUTHORIZED`를 반환한다. 설정한 값이 UTF-8 기준 32바이트 미만이면 앱 기동이 실패한다. [내부 신원 수신 계약](docs/notification.md#gateway-내부-신원) · [개발 Secret 전환과 롤백](deploy/README.md#개발-내부-토큰-secret-전환)
 
 ## 팀 개발 서버 기동
 

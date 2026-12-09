@@ -37,9 +37,11 @@ data:{}
 
 ## Gateway 내부 신원
 
-- Gateway는 `X-Internal-Token`과 `X-Account-Id`를 각각 하나씩 전달한다. 알림 서비스는 알림 전용 키의 HS256 서명, `iss=gateway`, 유일한 `aud=notification-service`를 확인한다. 문자열 `sub`, `accountId`, `X-Account-Id`는 같은 UUID여야 한다.
+- Gateway는 `X-Internal-Token`과 `X-Account-Id`를 각각 하나씩 전달한다. 알림 서비스는 키 길이에 맞는 HMAC 서명, `iss=gateway`, 유일한 `aud=notification-service`를 확인한다. 문자열 `sub`, `accountId`, `X-Account-Id`는 같은 UUID여야 한다.
 - `iat`와 `exp`는 명시해야 하며 토큰 수명은 최대 60초다. 만료 시각에 도달한 토큰과 발급 시각이 서비스 시계보다 5초 넘게 앞선 토큰은 거부한다. `nbf`가 있으면 해당 시각 이후에 사용한다.
-- 로컬 통합 검증에서는 Gateway `dev@dcd288c`와 Auth `dev@cbb1ad9`를 사용해 로그인하고 알림 라우트로 연결했다. Gateway의 `GATEWAY_INTERNAL_TOKEN_SECRET` UTF-8 바이트와 알림의 `NOTIFICATION_INTERNAL_TOKEN_SECRET`을 Base64 디코딩한 32바이트가 일치해야 한다. [Gateway 라우트 설정](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/resources/application.yaml) · [Gateway 내부 토큰 발급](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/java/com/example/gateway/adapter/out/jwt/HmacInternalTokenIssuer.java)
+- Gateway가 실제 서명에 쓰는 키 원문을 `NOTIFICATION_INTERNAL_TOKEN_SECRET`으로 전달한다. `notification.gateway.internal-token-secret`을 명시하면 빈 값도 환경변수보다 우선한다. 공백과 `${…}` 문자열을 포함해 원문 그대로 UTF-8 바이트를 얻는다. 양쪽의 키 바이트가 같아야 하며, 길이에 따라 32~47바이트는 HS256, 48~63바이트는 HS384, 64바이트 이상은 HS512로 검증한다. [개발 Secret 전환과 롤백](../deploy/README.md#개발-내부-토큰-secret-전환)
+
+초기 로컬 통합 검증에서는 Gateway `dev@dcd288c`와 Auth `dev@cbb1ad9`로 로그인 후 알림 라우트 연결을 확인했다. [당시 Gateway 라우트 설정](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/resources/application.yaml) · [당시 Gateway 내부 토큰 발급](https://github.com/louie-kury/gateway/blob/dcd288c5f6dd0b3cb9b089ef6ca5cdeaa2f224be/src/main/java/com/example/gateway/adapter/out/jwt/HmacInternalTokenIssuer.java)
 
 ## 알림 생성·실시간·운영 정책
 

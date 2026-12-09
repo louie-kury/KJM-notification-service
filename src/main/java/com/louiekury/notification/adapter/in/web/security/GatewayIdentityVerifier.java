@@ -1,9 +1,9 @@
 package com.louiekury.notification.adapter.in.web.security;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,14 +24,14 @@ final class GatewayIdentityVerifier {
     private static final Duration MAX_TOKEN_LIFETIME = Duration.ofSeconds(60);
     private static final Duration ISSUED_AT_SKEW = Duration.ofSeconds(5);
     private static final String INVALID_SECRET =
-        "NOTIFICATION_INTERNAL_TOKEN_SECRET must encode at least 32 bytes in Base64";
+        "NOTIFICATION_INTERNAL_TOKEN_SECRET must be at least 32 UTF-8 bytes";
 
     private final Clock clock;
     private final NimbusJwtDecoder decoder;
 
-    GatewayIdentityVerifier(String encodedSecret, Clock clock) {
+    GatewayIdentityVerifier(String rawSecret, Clock clock) {
         this.clock = clock;
-        this.decoder = encodedSecret == null || encodedSecret.isEmpty() ? null : newDecoder(encodedSecret, clock);
+        this.decoder = rawSecret == null || rawSecret.isEmpty() ? null : newDecoder(rawSecret, clock);
     }
 
     Optional<GatewayIdentity> verify(String accountId, String token) {
@@ -70,13 +70,8 @@ final class GatewayIdentityVerifier {
                 && Duration.between(issuedAt, expiresAt).compareTo(MAX_TOKEN_LIFETIME) <= 0;
     }
 
-    private static NimbusJwtDecoder newDecoder(String encodedSecret, Clock clock) {
-        byte[] secret;
-        try {
-            secret = Base64.getDecoder().decode(encodedSecret);
-        } catch (IllegalArgumentException invalidBase64) {
-            throw new IllegalArgumentException(INVALID_SECRET);
-        }
+    private static NimbusJwtDecoder newDecoder(String rawSecret, Clock clock) {
+        byte[] secret = rawSecret.getBytes(StandardCharsets.UTF_8);
         if (secret.length < 32) {
             throw new IllegalArgumentException(INVALID_SECRET);
         }

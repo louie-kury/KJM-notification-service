@@ -6,15 +6,14 @@ import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import java.security.SecureRandom;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
-import java.util.Base64;
 import java.util.Date;
 
 public final class GatewayTestToken {
 
-    private static final byte[] SIGNING_KEY = newKey(32);
-    public static final String ENCODED_SECRET = Base64.getEncoder().encodeToString(SIGNING_KEY);
+    public static final String RAW_SECRET = "notification-${fixture}-secret01";
+    private static final byte[] SIGNING_KEY = RAW_SECRET.getBytes(StandardCharsets.UTF_8);
 
     private GatewayTestToken() {
     }
@@ -42,7 +41,7 @@ public final class GatewayTestToken {
     }
 
     static String signWithOtherKey(JWTClaimsSet claims) {
-        return sign(claims, newKey(32), JWSAlgorithm.HS256);
+        return sign(claims, "x".repeat(32).getBytes(StandardCharsets.UTF_8), JWSAlgorithm.HS256);
     }
 
     static String sign(JWTClaimsSet claims, byte[] key, JWSAlgorithm algorithm) {
@@ -53,11 +52,5 @@ public final class GatewayTestToken {
         } catch (JOSEException exception) {
             throw new IllegalStateException("Failed to sign the test JWT", exception);
         }
-    }
-
-    static byte[] newKey(int keyLength) {
-        byte[] key = new byte[keyLength];
-        new SecureRandom().nextBytes(key);
-        return key;
     }
 }

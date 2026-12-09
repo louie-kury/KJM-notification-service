@@ -27,8 +27,6 @@ eureka:
       defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
 
 notification:
-  gateway:
-    internal-token-secret: ${NOTIFICATION_INTERNAL_TOKEN_SECRET:}
   kafka:
     enabled: ${NOTIFICATION_KAFKA_ENABLED:false}
     topic: ${NOTIFICATION_KAFKA_TOPIC:community.comment-created.v1}
