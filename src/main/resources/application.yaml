@@ -1,0 +1,64 @@
+spring:
+  application:
+    name: notification-service
+  web:
+    resources:
+      add-mappings: false
+  kafka:
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.ByteArrayDeserializer
+      properties:
+        allow.auto.create.topics: false
+    producer:
+      acks: all
+      key-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+      value-serializer: org.apache.kafka.common.serialization.ByteArraySerializer
+    listener:
+      ack-mode: manual_immediate
+
+eureka:
+  client:
+    enabled: ${NOTIFICATION_EUREKA_ENABLED:true}
+    fetch-registry: false
+    service-url:
+      defaultZone: ${EUREKA_SERVER_URL:http://localhost:8761/eureka/}
+
+notification:
+  kafka:
+    enabled: ${NOTIFICATION_KAFKA_ENABLED:false}
+    topic: ${NOTIFICATION_KAFKA_TOPIC:community.comment-created.v1}
+    group-id: ${NOTIFICATION_KAFKA_GROUP_ID:notification-comment-created-v1}
+
+springdoc:
+  api-docs:
+    enabled: true
+    path: /api/docs
+  swagger-ui:
+    enabled: false
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: "(local | dev) & !prod"
+
+springdoc:
+  swagger-ui:
+    enabled: true
+
+---
+
+spring:
+  config:
+    activate:
+      on-profile: prod
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

@@ -1,0 +1,23 @@
+services:
+  notification-service:
+    image: ${DEPLOY_IMAGE:?Set DEPLOY_IMAGE}
+    container_name: notification-service
+    environment:
+      SPRING_APPLICATION_NAME: "${SPRING_APPLICATION_NAME:-notification-service}"
+      SPRING_PROFILES_ACTIVE: "${SPRING_PROFILES_ACTIVE:?}"
+      MYSQL_PORT: "${MYSQL_PORT:-3306}"
+      EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: "${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:-http://eureka:8761/eureka/}"
+      EUREKA_INSTANCE_HOSTNAME: "${EUREKA_INSTANCE_HOSTNAME:-notification-service}"
+      JWT_SECRET: "${JWT_SECRET:?}"
+      INTERNAL_AUTH_SECRET: "${INTERNAL_AUTH_SECRET:?}"
+      NOTIFICATION_INTERNAL_TOKEN_SECRET: "${NOTIFICATION_INTERNAL_TOKEN_SECRET:-}"
+      NOTIFICATION_KAFKA_ENABLED: "${NOTIFICATION_KAFKA_ENABLED:-false}"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: "${DATA_SERVER_HOST:?}:9092"
+      SPRING_DATASOURCE_URL: "jdbc:mysql://${DATA_SERVER_HOST:?}:${MYSQL_PORT:-3306}/svc_notification?allowPublicKeyRetrieval=true&useSSL=false"
+      SPRING_DATASOURCE_USERNAME: "${REMOTE_DB_USER:?}"
+      SPRING_DATASOURCE_PASSWORD: "${REMOTE_DB_PASSWORD:?}"
+    networks: [app]
+networks:
+  app:
+    name: ${DOCKER_NETWORK:-louiekury-network}
+    external: true
