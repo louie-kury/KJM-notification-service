@@ -5,6 +5,7 @@ import com.louiekury.notification.application.port.in.command.CreateCommentNotif
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase.Result;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
+import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -347,7 +348,7 @@ class InboxHttpIntegrationTest {
     }
 
     @Test
-    @DisplayName("팔로우 저장 실패와 외부 트랜잭션 롤백은 중복 기록과 SSE를 남기지 않는다")
+    @DisplayName("팔로우 롤백과 저장 실패 시 중복 기록과 SSE가 없고 같은 이벤트를 재시도할 수 있다")
     void rollsBackFollowReceiptAndSignal() throws Exception {
         var follows = server.getBean(CreateFollowNotificationUseCase.class);
         UUID event = UUID.randomUUID();
@@ -372,6 +373,13 @@ class InboxHttpIntegrationTest {
             assertEquals(0, receiptCount(reader, event));
             assertEquals(List.of(existing), inboxIds(reader));
             stream.assertQuiet();
+
+            database.deleteRecipientFixtures(reader, other);
+            assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, inboxIds(reader).size());
+            assertEquals(1, unreadCount(reader));
             stream.assertEnd(6);
         }
     }
@@ -413,6 +421,25 @@ class InboxHttpIntegrationTest {
         Clock fixedRetentionClock() {
             return Clock.fixed(RETENTION_NOW, ZoneOffset.UTC);
         }
+    }
+
+    @Test
+    @DisplayName("실제 저장소는 일반 오프셋과 정수 경계 전후의 긴 오프셋을 처리한다")
+    void handlesLongOffsetsAcrossIntegerBoundary() throws SQLException {
+        var repository = server.getBean(NotificationRepositoryPort.class);
+        UUID recipient = UUID.fromString(reader);
+        String older = database.insert(reader, null, CREATED_AT);
+        database.insert(reader, null, CREATED_AT.plusSeconds(1));
+        database.insert(other, null, CREATED_AT.plusSeconds(2));
+
+        var page = repository.findPage(recipient, 1L, 2);
+        assertEquals(1, page.size());
+        assertEquals(older, page.get(0).getNotificationId());
+        long boundary = Integer.MAX_VALUE;
+        assertTrue(repository.findPage(recipient, boundary - 1, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary + 1, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary * 50, 50).isEmpty());
     }
 
     @Test
