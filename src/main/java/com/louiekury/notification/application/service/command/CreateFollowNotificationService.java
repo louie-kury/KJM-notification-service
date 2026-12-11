@@ -2,6 +2,7 @@ package com.louiekury.notification.application.service.command;
 
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
@@ -14,10 +15,16 @@ public class CreateFollowNotificationService implements CreateFollowNotification
 
     private final FollowNotificationWritePort repository;
     private final ApplicationEventPublisher events;
+    private final Clock clock;
 
-    public CreateFollowNotificationService(FollowNotificationWritePort repository, ApplicationEventPublisher events) {
+    public CreateFollowNotificationService(
+        FollowNotificationWritePort repository,
+        ApplicationEventPublisher events,
+        Clock clock
+    ) {
         this.repository = repository;
         this.events = events;
+        this.clock = clock;
     }
 
     @Override
@@ -31,7 +38,7 @@ public class CreateFollowNotificationService implements CreateFollowNotification
             recipientUuid,
             actorUuid,
             eventId,
-            LocalDateTime.now(ZoneOffset.UTC).withNano(0)
+            LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).withNano(0)
         );
         if (!inserted) {
             return Result.ALREADY_EXISTS;
