@@ -54,7 +54,7 @@ JDK 17과 MySQL 8.4.13을 준비한다. 프로젝트는 Spring Boot 4.1.2를 사
 ## 기동 확인
 
 - [OpenAPI JSON](http://127.0.0.1:8080/api/docs)은 프로필 지정 없이 열린다. 서비스의 독립 [Swagger UI](http://127.0.0.1:8080/swagger-ui/index.html)는 `local`·`dev` 프로필에서 열린다.
-- 알림 스키마는 팀 공용 저장소의 SQL로 관리한다. 앱은 기동 중 두 테이블의 구조·키, `(read_at, id)` 정리 인덱스, 기존 알림의 중복 방지 키 누락 0건을 읽기 전용으로 확인한다. 검사를 통과하면 `Verified the externally managed notification schema` 로그를 남긴다. 필요한 구조나 중복 방지 키가 빠져 있으면 기동을 중단한다. 아래 쿼리로 실제 테이블 정의를 확인한다.
+- 알림 스키마는 팀 공용 저장소의 SQL로 관리한다. Hibernate의 스키마 자동 변경은 `spring.jpa.hibernate.ddl-auto=none`으로 끄고, 기동 검사는 JDBC로 수행한다. 앱은 기동 중 두 테이블의 구조·키, `(read_at, id)` 정리 인덱스, 기존 알림의 중복 방지 키 누락 0건을 읽기 전용으로 확인한다. 검사를 통과하면 `Verified the externally managed notification schema` 로그를 남긴다. 필요한 구조나 중복 방지 키가 빠져 있으면 기동을 중단한다. 아래 쿼리로 실제 테이블 정의를 확인한다.
 
   ```sql
   SHOW CREATE TABLE svc_notification.notification;

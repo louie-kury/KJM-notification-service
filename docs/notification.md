@@ -104,6 +104,10 @@ DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존
 
 ## 원본과 조회 모델
 
+댓글·팔로우 알림을 생성할 때 JDBC로 중복 판정 키를 먼저 등록하고 같은 트랜잭션에서 Spring Data JPA로 알림을 저장한다. 키가 이미 있으면 생성을 건너뛰고, 알림 저장이 실패하면 키 등록도 롤백한다.
+
+목록·단건 조회, 건수 집계, 개별 읽음 처리와 모두 읽음 대상 ID 조회에는 JPA를 사용한다. 목록의 시작 위치가 `Integer.MAX_VALUE`를 넘으면 JDBC로 조회한다. 모두 읽음의 ID 순서 갱신과 읽은 알림의 배치 삭제에도 JDBC를 사용한다.
+
 | 테이블 | 역할과 제약 |
 | --- | --- |
 | `svc_notification.notification` | 내부 PK는 `id`다. 외부 `notificationId`는 고유한 `uuid`를 사용한다. `recipient_uuid`·`event_id`는 필수이며 조합이 고유하다. 생산자 테이블을 참조하는 FK는 없다. `read_at`은 NULL 허용이며 NULL은 미읽음을 뜻한다. 수신함 인덱스는 `(recipient_uuid, read_at, created_at)`이고 정리 인덱스는 `(read_at, id)`다. |

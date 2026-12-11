@@ -1,6 +1,12 @@
 spring:
   application:
     name: notification-service
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+    properties:
+      hibernate.type.java_time_use_direct_jdbc: true
   web:
     resources:
       add-mappings: false
