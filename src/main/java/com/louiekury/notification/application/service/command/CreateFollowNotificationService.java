@@ -1,0 +1,39 @@
+package com.louiekury.notification.application.service.command;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.UUID;
+
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
+import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
+
+@Service
+public class CreateFollowNotificationService implements CreateFollowNotificationUseCase {
+
+    private final FollowNotificationWritePort repository;
+    private final ApplicationEventPublisher events;
+
+    public CreateFollowNotificationService(FollowNotificationWritePort repository, ApplicationEventPublisher events) {
+        this.repository = repository;
+        this.events = events;
+    }
+
+    @Override
+    @Transactional
+    public Result create(UUID eventId, UUID actorUuid, UUID recipientUuid) {
+        if (actorUuid.equals(recipientUuid)) {
+            return Result.SELF_FOLLOW;
+        }
+        boolean inserted = repository.insertFollowNotification(UUID.randomUUID(), recipientUuid, actorUuid,
+                eventId, LocalDateTime.now(ZoneOffset.UTC).withNano(0));
+        if (!inserted) {
+            return Result.ALREADY_EXISTS;
+        }
+        events.publishEvent(new UnreadCountChanged(recipientUuid));
+        return Result.CREATED;
+    }
+}

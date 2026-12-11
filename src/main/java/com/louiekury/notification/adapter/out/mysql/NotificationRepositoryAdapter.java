@@ -21,13 +21,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.louiekury.notification.application.port.in.dto.NotificationResultDto;
 import com.louiekury.notification.application.port.out.CommentNotificationWritePort;
+import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
 import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 import com.louiekury.notification.application.port.out.NotificationRetentionPort;
 
 @Repository
 @DependsOn(NotificationSchemaConfiguration.VERIFICATION_BEAN)
 public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort,
-        NotificationRetentionPort {
+        FollowNotificationWritePort, NotificationRetentionPort {
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -38,9 +39,31 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
     @Override
     public boolean insertCommentNotification(
             UUID notificationId, UUID recipientId, UUID actorId, UUID eventId, UUID postId, LocalDateTime createdAt) {
-        var parameters = params(recipientId).addValue("notificationId", notificationId.toString())
+        var parameters = notificationParams(notificationId, recipientId, actorId, eventId, createdAt)
+                .addValue("type", "COMMENT").addValue("title", "새 댓글")
+                .addValue("content", "게시글에 새 댓글이 달렸습니다.")
+                .addValue("targetType", "POST").addValue("targetUuid", postId.toString());
+        return insertNotification(parameters);
+    }
+
+    @Override
+    public boolean insertFollowNotification(
+            UUID notificationId, UUID recipientId, UUID actorId, UUID eventId, LocalDateTime createdAt) {
+        var parameters = notificationParams(notificationId, recipientId, actorId, eventId, createdAt)
+                .addValue("type", "FOLLOW").addValue("title", "새 팔로워")
+                .addValue("content", "새 팔로워가 있습니다.")
+                .addValue("targetType", null).addValue("targetUuid", null);
+        return insertNotification(parameters);
+    }
+
+    private static MapSqlParameterSource notificationParams(
+            UUID notificationId, UUID recipientId, UUID actorId, UUID eventId, LocalDateTime createdAt) {
+        return params(recipientId).addValue("notificationId", notificationId.toString())
                 .addValue("actorId", actorId.toString()).addValue("eventId", eventId.toString())
-                .addValue("postId", postId.toString()).addValue("createdAt", createdAt);
+                .addValue("createdAt", createdAt);
+    }
+
+    private boolean insertNotification(MapSqlParameterSource parameters) {
         try {
             jdbc.update("""
                     INSERT INTO notification_event_receipt (recipient_uuid, event_id)
@@ -54,8 +77,8 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
                     uuid, recipient_uuid, actor_uuid, event_id, type, title, content,
                     target_type, target_uuid, read_at, created_at
                 ) VALUES (
-                    :notificationId, :recipientId, :actorId, :eventId, 'COMMENT', '새 댓글',
-                    '게시글에 새 댓글이 달렸습니다.', 'POST', :postId, NULL, :createdAt
+                    :notificationId, :recipientId, :actorId, :eventId, :type, :title,
+                    :content, :targetType, :targetUuid, NULL, :createdAt
                 )
                 """, parameters);
         return true;

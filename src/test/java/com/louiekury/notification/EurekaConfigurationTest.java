@@ -17,21 +17,21 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 class EurekaConfigurationTest {
 
     @Test
-    void enablesEurekaByDefaultWithTheLocalRegistryUrl() {
+    void enablesEurekaByDefaultWithTheComposeRegistryUrl() {
         var environment = loadConfiguration(Map.of());
 
         assertTrue(environment.getRequiredProperty("eureka.client.enabled", Boolean.class));
-        assertEquals("http://localhost:8761/eureka/", registryUrl(environment));
+        assertEquals("http://eureka:8761/eureka/", registryUrl(environment));
     }
 
     @Test
-    void usesTheTeamComposeRegistryWithoutAnEnableFlag() {
+    void usesExplicitDefaultZoneWithoutAnEnableFlag() {
         var environment = loadConfiguration(Map.of(
-            "EUREKA_CLIENT_SERVICEURL_DEFAULTZONE", "http://eureka:8761/eureka/"
+            "EUREKA_CLIENT_SERVICEURL_DEFAULTZONE", "http://override:8761/eureka/"
         ));
 
         assertTrue(environment.getRequiredProperty("eureka.client.enabled", Boolean.class));
-        assertEquals("http://eureka:8761/eureka/", registryUrl(environment));
+        assertEquals("http://override:8761/eureka/", registryUrl(environment));
     }
 
     @Test

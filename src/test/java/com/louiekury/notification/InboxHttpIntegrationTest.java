@@ -1,6 +1,8 @@
 package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase.Result;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
 import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;
 import java.net.URI;
@@ -43,6 +45,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static com.louiekury.notification.InboxMysqlFixture.CREATED_AT;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -200,6 +203,107 @@ class InboxHttpIntegrationTest {
         String id = database.insert(recipient, null, CREATED_AT);
         database.setReadAt(id, readAt);
         return id;
+    }
+
+    @Test
+    @DisplayName("팔로우는 첫 커밋과 재팔로우에만 수신자에게 전송하고 읽음과 정리 이력을 보존한다")
+    void createsFollowOnceAndSignalsOnlyAfterCommit() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        Instant expiry = Instant.now().plusSeconds(10);
+        try (var stream = SseTestStream.open(httpOrigin, reader, expiry, null);
+             var outsider = SseTestStream.open(httpOrigin, other, expiry, null)) {
+            assertEquals(Result.SELF_FOLLOW, follows.create(event, recipient, recipient));
+            assertEquals(0, receiptCount(reader, event));
+            assertEquals(0, unreadCount(reader));
+            stream.assertQuiet();
+
+            transactions.executeWithoutResult(status -> {
+                assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+                assertDoesNotThrow(stream::assertQuiet);
+            });
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, unreadCount(reader));
+            assertEquals(0, unreadCount(other));
+            var row = send("GET", INBOX, reader).success().path("content").get(0);
+            assertEquals("FOLLOW", row.path("type").asString());
+            assertTrue(row.path("target").isNull());
+            assertTrue(row.path("readAt").isNull());
+            String id = row.path("notificationId").asString();
+            send("PATCH", readPath(id), reader).success();
+            stream.assertChange();
+            var firstRead = database.readAt(id);
+            assertNotNull(firstRead);
+            assertEquals(Result.ALREADY_EXISTS, follows.create(event, actor, recipient));
+            assertEquals(List.of(id), inboxIds(reader));
+            assertEquals(firstRead, database.readAt(id));
+            assertEquals(0, unreadCount(reader));
+            stream.assertQuiet();
+
+            UUID next = UUID.randomUUID();
+            assertEquals(Result.CREATED, follows.create(next, actor, recipient));
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, next));
+            assertEquals(2, inboxIds(reader).size());
+            assertEquals(1, unreadCount(reader));
+            database.setReadAt(id, RETENTION_CUTOFF);
+            assertEquals(1, purgeService().purgeExpired());
+            assertEquals(Result.ALREADY_EXISTS, follows.create(event, actor, recipient));
+            assertEquals(1, inboxIds(reader).size());
+            assertFalse(inboxIds(reader).contains(id));
+            stream.assertQuiet();
+            outsider.assertQuiet();
+            stream.assertEnd(10);
+            outsider.assertEnd(3);
+        }
+    }
+
+    @Test
+    @DisplayName("팔로우 저장 실패와 외부 트랜잭션 롤백은 중복 기록과 SSE를 남기지 않는다")
+    void rollsBackFollowReceiptAndSignal() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        try (var stream = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(6), null)) {
+            var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+            transactions.executeWithoutResult(status -> {
+                assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+                status.setRollbackOnly();
+            });
+            assertEquals(0, receiptCount(reader, event));
+            assertTrue(inboxIds(reader).isEmpty());
+            stream.assertQuiet();
+
+            // 중복 기록 없이 알림만 남겨 두면 두 번째 INSERT에서 유일 키 충돌이 발생한다.
+            String existing;
+            try (var connection = database.connect()) {
+                existing = database.insertNotification(connection, reader, null, CREATED_AT, event.toString());
+            }
+            assertThrows(DataAccessException.class, () -> follows.create(event, actor, recipient));
+            assertEquals(0, receiptCount(reader, event));
+            assertEquals(List.of(existing), inboxIds(reader));
+            stream.assertQuiet();
+            stream.assertEnd(6);
+        }
+    }
+
+    private static int receiptCount(String recipient, UUID event) throws SQLException {
+        try (var connection = database.connect();
+             var query = connection.prepareStatement("""
+                 SELECT COUNT(*) FROM notification_event_receipt WHERE recipient_uuid = ? AND event_id = ?
+                 """)) {
+            query.setString(1, recipient);
+            query.setString(2, event.toString());
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                return rows.getInt(1);
+            }
+        }
     }
 
     private static List<String> inboxIds(String recipient) {
