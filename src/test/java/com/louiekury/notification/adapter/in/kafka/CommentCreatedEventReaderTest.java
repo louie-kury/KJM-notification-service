@@ -58,16 +58,16 @@ class CommentCreatedEventReaderTest {
         var comment = reader.read(utf8(COMMENT_KEY), utf8(COMMENT));
         var reply = reader.read(utf8(REPLY_KEY), utf8(REPLY));
 
-        assertFalse(comment.reply());
-        assertEquals(UUID.fromString("061d18ee-eb57-455f-8b4b-1b787e77968b"), comment.eventId());
-        assertEquals(UUID.fromString("1c98dd78-2e25-404f-a512-c7870c8cb056"), comment.postUuid());
-        assertEquals(UUID.fromString("b72dbf29-e2d6-4b5e-8506-39425bc9f473"), comment.commentAuthorUuid());
-        assertEquals(UUID.fromString("d0873893-d913-40da-8b3c-79b75178d1cf"), comment.recipientUuid());
-        assertTrue(reply.reply());
-        assertEquals(UUID.fromString("d2c9bd22-ec09-4781-b15d-eea96835443b"), reply.eventId());
-        assertEquals(comment.postUuid(), reply.postUuid());
-        assertEquals(UUID.fromString("1df85ded-7717-45ee-8986-d126aef9308c"), reply.commentAuthorUuid());
-        assertEquals(comment.commentAuthorUuid(), reply.recipientUuid());
+        assertFalse(comment.isReply());
+        assertEquals(UUID.fromString("061d18ee-eb57-455f-8b4b-1b787e77968b"), comment.getEventId());
+        assertEquals(UUID.fromString("1c98dd78-2e25-404f-a512-c7870c8cb056"), comment.getPostUuid());
+        assertEquals(UUID.fromString("b72dbf29-e2d6-4b5e-8506-39425bc9f473"), comment.getCommentAuthorUuid());
+        assertEquals(UUID.fromString("d0873893-d913-40da-8b3c-79b75178d1cf"), comment.getRecipientUuid());
+        assertTrue(reply.isReply());
+        assertEquals(UUID.fromString("d2c9bd22-ec09-4781-b15d-eea96835443b"), reply.getEventId());
+        assertEquals(comment.getPostUuid(), reply.getPostUuid());
+        assertEquals(UUID.fromString("1df85ded-7717-45ee-8986-d126aef9308c"), reply.getCommentAuthorUuid());
+        assertEquals(comment.getCommentAuthorUuid(), reply.getRecipientUuid());
     }
 
     @ParameterizedTest
@@ -108,7 +108,10 @@ class CommentCreatedEventReaderTest {
         rejects(COMMENT_KEY, COMMENT.replace("966065Z", "966065"));
         rejects(COMMENT_KEY, COMMENT.replace("comment.post-comment.created", "COMMENT_CREATED"));
         rejects(COMMENT_KEY, COMMENT.replace("\"payload\":", "\"payload\":[], \"other\":"));
-        rejects(COMMENT_KEY, COMMENT.replace("\"parentCommentUuid\": null", "\"parentCommentUuid\": null, \"parentCommentUuid\": null"));
+        rejects(
+            COMMENT_KEY,
+            COMMENT.replace("\"parentCommentUuid\": null", "\"parentCommentUuid\": null, \"parentCommentUuid\": null")
+        );
         rejects(COMMENT_KEY, COMMENT + "{}");
         assertThrows(InvalidCommentEventException.class, () -> reader.read(utf8(COMMENT_KEY), new byte[]{-1}));
     }

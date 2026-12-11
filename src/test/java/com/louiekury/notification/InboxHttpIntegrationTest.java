@@ -2,8 +2,8 @@ package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
 import com.louiekury.notification.application.port.in.command.CreateCommentNotificationUseCase;
-import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase.Result;
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
 import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;

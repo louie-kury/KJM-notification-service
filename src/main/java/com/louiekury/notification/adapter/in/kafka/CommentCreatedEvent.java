@@ -1,7 +1,9 @@
 package com.louiekury.notification.adapter.in.kafka;
 
 import java.util.UUID;
+import lombok.Getter;
 
+@Getter
 final class CommentCreatedEvent {
 
     private final UUID eventId;
@@ -16,25 +18,5 @@ final class CommentCreatedEvent {
         this.commentAuthorUuid = commentAuthorUuid;
         this.recipientUuid = recipientUuid;
         this.reply = reply;
-    }
-
-    UUID eventId() {
-        return eventId;
-    }
-
-    UUID postUuid() {
-        return postUuid;
-    }
-
-    UUID commentAuthorUuid() {
-        return commentAuthorUuid;
-    }
-
-    UUID recipientUuid() {
-        return recipientUuid;
-    }
-
-    boolean reply() {
-        return reply;
     }
 }

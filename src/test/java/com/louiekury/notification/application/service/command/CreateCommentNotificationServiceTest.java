@@ -98,7 +98,10 @@ class CreateCommentNotificationServiceTest {
             CLOCK
         );
 
-        var thrown = assertThrows(IllegalStateException.class, () -> service.create(event, post, actor, recipient, false));
+        var thrown = assertThrows(
+            IllegalStateException.class,
+            () -> service.create(event, post, actor, recipient, false)
+        );
         assertSame(failure, thrown);
         assertTrue(changes.isEmpty());
     }

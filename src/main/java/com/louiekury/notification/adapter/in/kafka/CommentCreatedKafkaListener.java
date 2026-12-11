@@ -1,5 +1,6 @@
 package com.louiekury.notification.adapter.in.kafka;
 
+import com.louiekury.notification.application.port.in.command.CreateCommentNotificationUseCase;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,9 +8,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
-
-import com.louiekury.notification.application.port.in.command.CreateCommentNotificationUseCase;
-
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
@@ -30,7 +28,12 @@ class CommentCreatedKafkaListener {
     void consume(ConsumerRecord<byte[], byte[]> record, Acknowledgment acknowledgment) {
         CommentCreatedEvent event = eventReader.read(record.key(), record.value());
         var result = createNotification.create(
-                event.eventId(), event.postUuid(), event.commentAuthorUuid(), event.recipientUuid(), event.reply());
+            event.getEventId(),
+            event.getPostUuid(),
+            event.getCommentAuthorUuid(),
+            event.getRecipientUuid(),
+            event.isReply()
+        );
         KafkaOffset.commit(acknowledgment);
         LOGGER.info("Comment event handled: result={} topic={} partition={} offset={}",
                 result, record.topic(), record.partition(), record.offset());
