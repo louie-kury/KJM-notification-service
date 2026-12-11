@@ -31,19 +31,8 @@ class CommentCreatedKafkaListener {
         CommentCreatedEvent event = eventReader.read(record.key(), record.value());
         var result = createNotification.create(
                 event.eventId(), event.postUuid(), event.commentAuthorUuid(), event.postAuthorUuid());
-        try {
-            acknowledgment.acknowledge();
-        } catch (RuntimeException exception) {
-            throw new OffsetCommitFailedException(exception);
-        }
+        KafkaOffset.commit(acknowledgment);
         LOGGER.info("Comment event handled: result={} topic={} partition={} offset={}",
                 result, record.topic(), record.partition(), record.offset());
-    }
-
-    static final class OffsetCommitFailedException extends RuntimeException {
-
-        OffsetCommitFailedException(RuntimeException cause) {
-            super("Kafka offset commit failed after event processing", cause);
-        }
     }
 }

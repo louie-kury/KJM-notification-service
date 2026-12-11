@@ -40,6 +40,8 @@ notification:
     enabled: ${NOTIFICATION_KAFKA_ENABLED:false}
     topic: ${NOTIFICATION_KAFKA_TOPIC:community.comment-created.v1}
     group-id: ${NOTIFICATION_KAFKA_GROUP_ID:notification-comment-created-v1}
+    follow-topic: member.follow.v1
+    follow-group-id: notification-member-follow-v1
 
 springdoc:
   api-docs:

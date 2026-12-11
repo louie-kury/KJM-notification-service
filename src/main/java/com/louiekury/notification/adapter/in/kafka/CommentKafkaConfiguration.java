@@ -8,6 +8,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,7 +23,7 @@ import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.RetryListener;
 import org.springframework.util.backoff.FixedBackOff;
 
-import com.louiekury.notification.adapter.in.kafka.CommentCreatedKafkaListener.OffsetCommitFailedException;
+import com.louiekury.notification.adapter.in.kafka.KafkaOffset.OffsetCommitFailedException;
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "notification.kafka", name = "enabled", havingValue = "true")
@@ -30,6 +31,16 @@ class CommentKafkaConfiguration {
 
     private static final Logger LOGGER = LoggerFactory.getLogger(CommentKafkaConfiguration.class);
     private static final long RETRY_INTERVAL_MILLIS = 1_000L;
+
+    private final String followTopic;
+
+    CommentKafkaConfiguration(@Value("${notification.kafka.follow-topic}") String followTopic) {
+        this.followTopic = followTopic;
+    }
+
+    private String eventName(ConsumerRecord<?, ?> record) {
+        return followTopic.equals(record.topic()) ? "Follow" : "Comment";
+    }
 
     @Bean
     DefaultErrorHandler commentKafkaErrorHandler(KafkaTemplate<?, ?> kafkaTemplate) {
@@ -55,25 +66,27 @@ class CommentKafkaConfiguration {
         handler.setRetryListeners(new RetryListener() {
             @Override
             public void failedDelivery(ConsumerRecord<?, ?> record, Exception failure, int attempt) {
-                LOGGER.warn("Comment event delivery failed: topic={} partition={} offset={} attempt={} cause={}",
-                        record.topic(), record.partition(), record.offset(), attempt, causeType(failure));
+                LOGGER.warn("{} event delivery failed: topic={} partition={} offset={} attempt={} cause={}",
+                        eventName(record), record.topic(), record.partition(), record.offset(), attempt,
+                        causeType(failure));
             }
 
             @Override
             public void recovered(ConsumerRecord<?, ?> record, Exception failure) {
-                LOGGER.warn("Comment event published to DLT: topic={} partition={} offset={} cause={}",
-                        record.topic(), record.partition(), record.offset(), causeType(failure));
+                LOGGER.warn("{} event published to DLT: topic={} partition={} offset={} cause={}",
+                        eventName(record), record.topic(), record.partition(), record.offset(), causeType(failure));
             }
 
             @Override
             public void recoveryFailed(ConsumerRecord<?, ?> record, Exception failure, Exception recoveryFailure) {
                 if (findOffsetCommitFailure(failure) != null) {
-                    LOGGER.warn("Comment event offset commit still pending: topic={} partition={} offset={}",
-                            record.topic(), record.partition(), record.offset());
+                    LOGGER.warn("{} event offset commit still pending: topic={} partition={} offset={}",
+                            eventName(record), record.topic(), record.partition(), record.offset());
                     return;
                 }
-                LOGGER.error("Comment event DLT publish failed: topic={} partition={} offset={} cause={}",
-                        record.topic(), record.partition(), record.offset(), causeType(recoveryFailure));
+                LOGGER.error("{} event DLT publish failed: topic={} partition={} offset={} cause={}",
+                        eventName(record), record.topic(), record.partition(), record.offset(),
+                        causeType(recoveryFailure));
             }
         });
         return handler;
