@@ -16,31 +16,35 @@ final class CommentCreatedEventReader {
 
     CommentCreatedEvent read(byte[] key, byte[] value) {
         JsonNode event = reader.readObject(value);
-        if (!"COMMENT_CREATED".equals(reader.requiredText(event, "eventType"))) {
+        if (!"comment.post-comment.created".equals(reader.requiredText(event, "eventType"))) {
             throw new InvalidCommentEventException("Unsupported eventType");
         }
-        JsonNode version = event.path("schemaVersion");
-        if (!version.isIntegralNumber() || !version.canConvertToInt() || version.intValue() != 1) {
-            throw new InvalidCommentEventException("Unsupported schemaVersion");
-        }
-        if (event.hasNonNull("parentCommentUuid")) {
-            throw new InvalidCommentEventException("Only top-level comments are supported");
-        }
-        UUID eventId = reader.parseUuid(reader.requiredText(event, "eventId"), "eventId");
-        String postUuidText = reader.requiredText(event, "postUuid");
-        UUID postUuid = reader.parseUuid(postUuidText, "postUuid");
-        String canonicalPostUuid = postUuid.toString();
-        if (!canonicalPostUuid.equals(postUuidText)
-                || !Arrays.equals(key, canonicalPostUuid.getBytes(StandardCharsets.UTF_8))) {
-            throw new InvalidCommentEventException("Kafka key and postUuid must use the same canonical UUID");
-        }
-        reader.parseUuid(reader.requiredText(event, "commentUuid"), "commentUuid");
+        UUID eventId = requiredUuid(event, "eventId");
         reader.validateOccurredAt(reader.requiredText(event, "occurredAt"));
+        JsonNode payload = event.path("payload");
+        if (!payload.isObject() || !payload.has("parentCommentUuid")) {
+            throw new InvalidCommentEventException("Payload with parentCommentUuid is required");
+        }
+        String commentUuid = reader.requiredText(payload, "commentUuid");
+        if (!reader.parseUuid(commentUuid, "commentUuid").toString().equals(commentUuid)
+            || !commentUuid.equals(reader.requiredText(event, "aggregateUuid"))
+            || !Arrays.equals(key, commentUuid.getBytes(StandardCharsets.UTF_8))) {
+            throw new InvalidCommentEventException("Kafka key, aggregateUuid and commentUuid must match");
+        }
+        boolean reply = !payload.path("parentCommentUuid").isNull();
+        if (reply) {
+            requiredUuid(payload, "parentCommentUuid");
+        }
         return new CommentCreatedEvent(
             eventId,
-            postUuid,
-            reader.parseUuid(reader.requiredText(event, "commentAuthorUuid"), "commentAuthorUuid"),
-            reader.parseUuid(reader.requiredText(event, "postAuthorUuid"), "postAuthorUuid")
+            requiredUuid(payload, "postUuid"),
+            requiredUuid(payload, "commentAuthorUuid"),
+            requiredUuid(payload, reply ? "parentCommentAuthorUuid" : "postAuthorUuid"),
+            reply
         );
+    }
+
+    private UUID requiredUuid(JsonNode object, String field) {
+        return reader.parseUuid(reader.requiredText(object, field), field);
     }
 }

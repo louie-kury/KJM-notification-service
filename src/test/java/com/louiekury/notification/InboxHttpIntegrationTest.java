@@ -112,6 +112,13 @@ class InboxHttpIntegrationTest {
     @AfterEach
     void deleteFixtures() throws Exception {
         database.deleteRecipientFixtures(reader, other);
+        try (var connection = database.connect();
+             var statement = connection.prepareStatement(
+                 "DELETE FROM notification_event_receipt WHERE recipient_uuid IN (?, ?)")) {
+            statement.setString(1, reader);
+            statement.setString(2, other);
+            statement.executeUpdate();
+        }
     }
 
     @Test
@@ -220,7 +227,7 @@ class InboxHttpIntegrationTest {
 
         assertEquals(
             CreateCommentNotificationUseCase.Result.CREATED,
-            comments.create(commentEvent, post, actor, recipient)
+            comments.create(commentEvent, post, actor, recipient, false)
         );
         assertEquals(Result.CREATED, follows.create(followEvent, actor, recipient));
 
@@ -381,6 +388,43 @@ class InboxHttpIntegrationTest {
             assertEquals(1, inboxIds(reader).size());
             assertEquals(1, unreadCount(reader));
             stream.assertEnd(6);
+        }
+    }
+
+    @Test
+    @DisplayName("답글 저장을 롤백하면 이력과 SSE가 남지 않고 같은 이벤트를 다시 저장할 수 있다")
+    void rollsBackReplyAndSignalsOnlyOnCommittedRetry() throws Exception {
+        var comments = server.getBean(CreateCommentNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID post = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        try (var stream = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(8), null)) {
+            transactions.executeWithoutResult(status -> {
+                assertEquals(CreateCommentNotificationUseCase.Result.CREATED,
+                    comments.create(event, post, actor, recipient, true));
+                status.setRollbackOnly();
+            });
+            assertEquals(0, receiptCount(reader, event));
+            assertTrue(inboxIds(reader).isEmpty());
+            stream.assertQuiet();
+
+            transactions.executeWithoutResult(status -> {
+                assertEquals(CreateCommentNotificationUseCase.Result.CREATED,
+                    comments.create(event, post, actor, recipient, true));
+                assertDoesNotThrow(stream::assertQuiet);
+            });
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, unreadCount(reader));
+            var rows = send("GET", INBOX, reader).success().path("content");
+            assertEquals(1, rows.size());
+            assertEquals("REPLY", rows.get(0).path("type").asString());
+            var target = rows.get(0).path("target");
+            assertEquals("POST", target.path("type").asString());
+            assertEquals(post.toString(), target.path("id").asString());
+            stream.assertQuiet();
         }
     }
 

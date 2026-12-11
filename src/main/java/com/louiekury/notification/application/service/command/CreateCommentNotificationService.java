@@ -30,14 +30,11 @@ public class CreateCommentNotificationService implements CreateCommentNotificati
 
     @Override
     @Transactional
-    public Result create(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID postAuthorUuid) {
-        var candidate = Notification.createComment(
-            eventId,
-            postUuid,
-            commentAuthorUuid,
-            postAuthorUuid,
-            LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).withNano(0)
-        );
+    public Result create(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID recipientUuid, boolean reply) {
+        LocalDateTime createdAt = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).withNano(0);
+        var candidate = reply
+            ? Notification.createReply(eventId, postUuid, commentAuthorUuid, recipientUuid, createdAt)
+            : Notification.createComment(eventId, postUuid, commentAuthorUuid, recipientUuid, createdAt);
         if (candidate.isEmpty()) {
             return Result.SELF_COMMENT;
         }

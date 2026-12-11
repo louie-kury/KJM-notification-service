@@ -40,7 +40,8 @@ class CreateCommentNotificationServiceTest {
             CLOCK
         );
 
-        assertEquals(Result.SELF_COMMENT, service.create(event, post, actor, actor));
+        assertEquals(Result.SELF_COMMENT, service.create(event, post, actor, actor, false));
+        assertEquals(Result.SELF_COMMENT, service.create(event, post, actor, actor, true));
         assertTrue(changes.isEmpty());
     }
 
@@ -57,9 +58,9 @@ class CreateCommentNotificationServiceTest {
             CLOCK
         );
 
-        assertEquals(Result.CREATED, service.create(event, post, actor, recipient));
+        assertEquals(Result.CREATED, service.create(event, post, actor, recipient, false));
         assertEquals(List.of(new UnreadCountChanged(recipient)), changes);
-        assertEquals(Result.ALREADY_EXISTS, service.create(event, post, actor, recipient));
+        assertEquals(Result.ALREADY_EXISTS, service.create(event, post, actor, recipient, false));
         assertEquals(2, attempts.size());
         for (var notification : attempts) {
             assertEquals(event, notification.getEventId());
@@ -81,7 +82,7 @@ class CreateCommentNotificationServiceTest {
             CLOCK
         );
 
-        assertEquals(Result.CREATED, service.create(event, post, actor, recipient));
+        assertEquals(Result.CREATED, service.create(event, post, actor, recipient, false));
         assertEquals(List.of(LocalDateTime.of(2026, 12, 11, 23, 59, 59)), savedTimes);
     }
 
@@ -97,8 +98,20 @@ class CreateCommentNotificationServiceTest {
             CLOCK
         );
 
-        var thrown = assertThrows(IllegalStateException.class, () -> service.create(event, post, actor, recipient));
+        var thrown = assertThrows(IllegalStateException.class, () -> service.create(event, post, actor, recipient, false));
         assertSame(failure, thrown);
         assertTrue(changes.isEmpty());
+    }
+
+    @Test
+    @DisplayName("답글을 저장하면 직계 부모 작성자에게만 변경 이벤트를 발행한다")
+    void publishesForDirectParentAuthor() {
+        List<Notification> saved = new ArrayList<>();
+        var service = new CreateCommentNotificationService(saved::add, changes::add, CLOCK);
+
+        assertEquals(Result.CREATED, service.create(event, post, actor, recipient, true));
+        assertEquals(Notification.Type.REPLY, saved.get(0).getType());
+        assertEquals(recipient, saved.get(0).getRecipientId());
+        assertEquals(List.of(new UnreadCountChanged(recipient)), changes);
     }
 }

@@ -7,13 +7,15 @@ final class CommentCreatedEvent {
     private final UUID eventId;
     private final UUID postUuid;
     private final UUID commentAuthorUuid;
-    private final UUID postAuthorUuid;
+    private final UUID recipientUuid;
+    private final boolean reply;
 
-    CommentCreatedEvent(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID postAuthorUuid) {
+    CommentCreatedEvent(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID recipientUuid, boolean reply) {
         this.eventId = eventId;
         this.postUuid = postUuid;
         this.commentAuthorUuid = commentAuthorUuid;
-        this.postAuthorUuid = postAuthorUuid;
+        this.recipientUuid = recipientUuid;
+        this.reply = reply;
     }
 
     UUID eventId() {
@@ -28,7 +30,11 @@ final class CommentCreatedEvent {
         return commentAuthorUuid;
     }
 
-    UUID postAuthorUuid() {
-        return postAuthorUuid;
+    UUID recipientUuid() {
+        return recipientUuid;
+    }
+
+    boolean reply() {
+        return reply;
     }
 }

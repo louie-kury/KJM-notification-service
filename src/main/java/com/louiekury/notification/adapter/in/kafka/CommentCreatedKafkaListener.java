@@ -26,11 +26,11 @@ class CommentCreatedKafkaListener {
         this.createNotification = createNotification;
     }
 
-    @KafkaListener(topics = "${notification.kafka.topic}", groupId = "${notification.kafka.group-id}")
+    @KafkaListener(topics = "${notification.kafka.comment-topic}", groupId = "${notification.kafka.comment-group-id}")
     void consume(ConsumerRecord<byte[], byte[]> record, Acknowledgment acknowledgment) {
         CommentCreatedEvent event = eventReader.read(record.key(), record.value());
         var result = createNotification.create(
-                event.eventId(), event.postUuid(), event.commentAuthorUuid(), event.postAuthorUuid());
+                event.eventId(), event.postUuid(), event.commentAuthorUuid(), event.recipientUuid(), event.reply());
         KafkaOffset.commit(acknowledgment);
         LOGGER.info("Comment event handled: result={} topic={} partition={} offset={}",
                 result, record.topic(), record.partition(), record.offset());

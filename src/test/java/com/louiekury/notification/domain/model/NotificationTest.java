@@ -59,9 +59,10 @@ class NotificationTest {
     }
 
     @Test
-    @DisplayName("행위자와 수신자가 같으면 댓글과 팔로우 알림을 만들지 않는다")
+    @DisplayName("행위자와 수신자가 같으면 댓글과 답글, 팔로우 알림을 만들지 않는다")
     void skipsSelfNotifications() {
         assertTrue(Notification.createComment(event, post, actor, actor, time).isEmpty());
+        assertTrue(Notification.createReply(event, post, actor, actor, time).isEmpty());
         assertTrue(Notification.createFollow(event, actor, actor, time).isEmpty());
     }
 
@@ -82,5 +83,19 @@ class NotificationTest {
         assertThrows(NullPointerException.class, () -> Notification.createFollow(event, null, recipient, time));
         assertThrows(NullPointerException.class, () -> Notification.createFollow(event, actor, null, time));
         assertThrows(NullPointerException.class, () -> Notification.createFollow(event, actor, actor, null));
+    }
+
+    @Test
+    @DisplayName("답글 알림은 직계 부모 작성자에게 전달하고 게시글로 이동한다")
+    void createsReplyWithPostTarget() {
+        var notification = Notification.createReply(event, post, actor, recipient, time).orElseThrow();
+
+        assertIdentity(notification);
+        assertEquals("REPLY", notification.getType().name());
+        assertEquals("새 답글", notification.getTitle());
+        assertEquals("댓글에 새 답글이 달렸습니다.", notification.getContent());
+        var target = notification.getTarget().orElseThrow();
+        assertEquals("POST", target.getType());
+        assertEquals(post, target.getId());
     }
 }
