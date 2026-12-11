@@ -1,7 +1,8 @@
 package com.louiekury.notification.application.service.command;
 
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
-import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
+import com.louiekury.notification.application.port.out.NotificationWritePort;
+import com.louiekury.notification.domain.model.Notification;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -13,12 +14,12 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class CreateFollowNotificationService implements CreateFollowNotificationUseCase {
 
-    private final FollowNotificationWritePort repository;
+    private final NotificationWritePort repository;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public CreateFollowNotificationService(
-        FollowNotificationWritePort repository,
+        NotificationWritePort repository,
         ApplicationEventPublisher events,
         Clock clock
     ) {
@@ -30,20 +31,20 @@ public class CreateFollowNotificationService implements CreateFollowNotification
     @Override
     @Transactional
     public Result create(UUID eventId, UUID actorUuid, UUID recipientUuid) {
-        if (actorUuid.equals(recipientUuid)) {
-            return Result.SELF_FOLLOW;
-        }
-        boolean inserted = repository.insertFollowNotification(
-            UUID.randomUUID(),
-            recipientUuid,
-            actorUuid,
+        var candidate = Notification.createFollow(
             eventId,
+            actorUuid,
+            recipientUuid,
             LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).withNano(0)
         );
-        if (!inserted) {
+        if (candidate.isEmpty()) {
+            return Result.SELF_FOLLOW;
+        }
+        Notification notification = candidate.orElseThrow();
+        if (!repository.insertIfAbsent(notification)) {
             return Result.ALREADY_EXISTS;
         }
-        events.publishEvent(new UnreadCountChanged(recipientUuid));
+        events.publishEvent(new UnreadCountChanged(notification.getRecipientId()));
         return Result.CREATED;
     }
 }
