@@ -8,7 +8,9 @@
 
 5단계에서는 최상위 댓글 등록 이벤트를 Kafka에서 읽어 게시글 작성자의 알림을 저장한다. Kafka 소비는 기본 비활성이다. [댓글 이벤트 계약](docs/notification.md#kafka-댓글-등록-이벤트) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
 
-6단계에서는 단일 알림 인스턴스에서 댓글 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
+팔로우 알림은 내부 호출로 생성한다. 멤버 Kafka 연동과 탈퇴 이력 처리는 멤버 #35 합의 후 진행한다. [팔로우 알림 정책](docs/notification.md#팔로우-알림-생성) · [이슈 #39](https://github.com/louie-kury/KJM-notification-service/issues/39)
+
+6단계에서는 단일 알림 인스턴스에서 댓글·팔로우 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
 
 7단계에서는 최초 읽은 시각부터 UTC 기준 24시간이 지난 알림을 정리한다. 기존 알림의 수신자·이벤트 키는 `notification_event_receipt`에 이관해 정리 후 같은 이벤트가 들어와도 알림이 다시 생성되지 않게 한다. [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)
 
@@ -171,6 +173,8 @@ docker compose ps
    ```
 
 `NOTIFICATION_TEST_JDBC_URL`을 지정하면 테스트가 전용 DB에 테스트용 SQL을 적용하고, 루프백 HTTP 서버에 테스트 키로 서명한 JWT를 보낸다. 서비스의 내부 신원 검증을 거쳐 두 계정 격리, 유효하지 않은 신원에 대한 401, 페이지 경계, 동일한 404, 최초 읽음 시각, 동시 읽음·신규 커밋·롤백을 HTTP와 DB에서 확인한다. 정리 테스트는 24시간 경계, 미읽음 보존, 겹치는 정리 실행과 배치 실패 후 재시도를 확인한다.
+
+팔로우 시나리오만 실행하려면 위 `try` 블록의 명령을 `.\gradlew.bat test --rerun-tasks --tests "*InboxHttpIntegrationTest.*Follow*"`로 바꾼다. 내부 유스케이스를 호출해 최초 저장과 재팔로우, 자기 팔로우 제외, 중복 시 UUID와 읽음 시각 보존, 정리 후 재생성 방지, 저장 실패 시 롤백과 수신자별 SSE 전송 시점을 확인한다.
 
 `NOTIFICATION_TEST_JDBC_URL`을 지정하지 않으면 DB·HTTP 통합 테스트를 건너뛴다.
 
