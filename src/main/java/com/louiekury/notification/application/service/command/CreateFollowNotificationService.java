@@ -1,15 +1,13 @@
 package com.louiekury.notification.application.service.command;
 
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
+import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
-
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-
-import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
-import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
 
 @Service
 public class CreateFollowNotificationService implements CreateFollowNotificationUseCase {
@@ -28,8 +26,13 @@ public class CreateFollowNotificationService implements CreateFollowNotification
         if (actorUuid.equals(recipientUuid)) {
             return Result.SELF_FOLLOW;
         }
-        boolean inserted = repository.insertFollowNotification(UUID.randomUUID(), recipientUuid, actorUuid,
-                eventId, LocalDateTime.now(ZoneOffset.UTC).withNano(0));
+        boolean inserted = repository.insertFollowNotification(
+            UUID.randomUUID(),
+            recipientUuid,
+            actorUuid,
+            eventId,
+            LocalDateTime.now(ZoneOffset.UTC).withNano(0)
+        );
         if (!inserted) {
             return Result.ALREADY_EXISTS;
         }

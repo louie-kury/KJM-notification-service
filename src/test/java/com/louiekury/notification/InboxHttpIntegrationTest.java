@@ -214,8 +214,10 @@ class InboxHttpIntegrationTest {
         UUID actor = UUID.fromString(other);
         UUID recipient = UUID.fromString(reader);
         Instant expiry = Instant.now().plusSeconds(10);
-        try (var stream = SseTestStream.open(httpOrigin, reader, expiry, null);
-             var outsider = SseTestStream.open(httpOrigin, other, expiry, null)) {
+        try (
+            var stream = SseTestStream.open(httpOrigin, reader, expiry, null);
+            var outsider = SseTestStream.open(httpOrigin, other, expiry, null)
+        ) {
             assertEquals(Result.SELF_FOLLOW, follows.create(event, recipient, recipient));
             assertEquals(0, receiptCount(reader, event));
             assertEquals(0, unreadCount(reader));
@@ -293,10 +295,14 @@ class InboxHttpIntegrationTest {
     }
 
     private static int receiptCount(String recipient, UUID event) throws SQLException {
-        try (var connection = database.connect();
-             var query = connection.prepareStatement("""
-                 SELECT COUNT(*) FROM notification_event_receipt WHERE recipient_uuid = ? AND event_id = ?
-                 """)) {
+        try (
+            var connection = database.connect();
+            var query = connection.prepareStatement(
+                """
+                SELECT COUNT(*) FROM notification_event_receipt WHERE recipient_uuid = ? AND event_id = ?
+                """
+            )
+        ) {
             query.setString(1, recipient);
             query.setString(2, event.toString());
             try (var rows = query.executeQuery()) {

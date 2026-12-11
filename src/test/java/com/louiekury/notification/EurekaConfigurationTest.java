@@ -1,10 +1,7 @@
 package com.louiekury.notification;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.config.ConfigDataEnvironmentPostProcessor;
 import org.springframework.boot.context.properties.bind.Bindable;
@@ -14,9 +11,14 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 class EurekaConfigurationTest {
 
     @Test
+    @DisplayName("기본 설정은 Compose 레지스트리 주소로 유레카 등록을 활성화한다")
     void enablesEurekaByDefaultWithTheComposeRegistryUrl() {
         var environment = loadConfiguration(Map.of());
 
@@ -25,21 +27,30 @@ class EurekaConfigurationTest {
     }
 
     @Test
+    @DisplayName("활성화 설정 없이도 지정한 유레카 기본 영역 주소를 사용한다")
     void usesExplicitDefaultZoneWithoutAnEnableFlag() {
-        var environment = loadConfiguration(Map.of(
-            "EUREKA_CLIENT_SERVICEURL_DEFAULTZONE", "http://override:8761/eureka/"
-        ));
+        var environment = loadConfiguration(
+            Map.of(
+                "EUREKA_CLIENT_SERVICEURL_DEFAULTZONE",
+                "http://override:8761/eureka/"
+            )
+        );
 
         assertTrue(environment.getRequiredProperty("eureka.client.enabled", Boolean.class));
         assertEquals("http://override:8761/eureka/", registryUrl(environment));
     }
 
     @Test
+    @DisplayName("유레카 등록 비활성화와 기존 레지스트리 주소 설정을 유지한다")
     void preservesTheExplicitOptOutAndExistingRegistryOverride() {
-        var environment = loadConfiguration(Map.of(
-            "NOTIFICATION_EUREKA_ENABLED", "false",
-            "EUREKA_SERVER_URL", "http://custom-eureka:8761/eureka/"
-        ));
+        var environment = loadConfiguration(
+            Map.of(
+                "NOTIFICATION_EUREKA_ENABLED",
+                "false",
+                "EUREKA_SERVER_URL",
+                "http://custom-eureka:8761/eureka/"
+            )
+        );
 
         assertFalse(environment.getRequiredProperty("eureka.client.enabled", Boolean.class));
         assertEquals("http://custom-eureka:8761/eureka/", registryUrl(environment));
