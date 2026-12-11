@@ -78,7 +78,7 @@ abstract class KafkaMysqlFixture {
     KafkaMysqlFixture(boolean follow) {
         this.follow = follow;
         String prefix = "notification-test-" + UUID.randomUUID();
-        topic = prefix + (follow ? ".member.follow.v1" : ".community.comment-created.v1");
+        topic = prefix + (follow ? ".member.follow.v1" : ".comment.post-comment.v2");
         otherTopic = prefix + ".unused";
         group = topic + "-group";
         input = new TopicPartition(topic, 0);
@@ -138,7 +138,7 @@ abstract class KafkaMysqlFixture {
         String origin = "http://127.0.0.1:" + application.getEnvironment().getRequiredProperty("local.server.port");
         Event event = event(false);
         try (var recipient = SseTestStream.open(origin, event.recipient(), Instant.now().plusSeconds(55), null)) {
-            var first = send(event.key(), event.json(1));
+            var first = send(event.key(), event.json());
             awaitCommit(first);
             recipient.assertChange();
             var original = onlyNotification(event);
@@ -150,7 +150,7 @@ abstract class KafkaMysqlFixture {
             assertEquals(1, receiptCount(event));
             recipient.assertQuiet();
 
-            var replay = send(event.key(), event.json(1));
+            var replay = send(event.key(), event.json());
             assertTrue(replay.offset() > first.offset());
             awaitCommit(replay);
             assertEquals(0L, dltEndOffset());
@@ -168,7 +168,7 @@ abstract class KafkaMysqlFixture {
         start(1_048_588, failures);
         Event event = event(false);
 
-        var sent = send(event.key(), event.json(1));
+        var sent = send(event.key(), event.json());
         assertEquals(0L, sent.offset());
         Notification original;
         try {
@@ -199,7 +199,7 @@ abstract class KafkaMysqlFixture {
         Event event = event(false);
         RecordMetadata sent;
         try (Connection lock = blockInsert(event)) {
-            sent = send(event.key(), event.json(1));
+            sent = send(event.key(), event.json());
             database.awaitRowLockRequests(1);
             await("MySQL did not release the first timed-out lock request", () -> !hasRowLockWait());
             assertNotProcessed(sent);
@@ -220,10 +220,10 @@ abstract class KafkaMysqlFixture {
         Event event = event(false);
         ConsumerRecord<String, String> failed;
         try (Connection lock = blockInsert(event)) {
-            var sent = send(event.key(), event.json(1));
+            var sent = send(event.key(), event.json());
             database.awaitRowLockRequests(1);
             assertNotProcessed(sent);
-            failed = assertDltRecord(sent, event.key(), event.json(1));
+            failed = assertDltRecord(sent, event.key(), event.json());
             awaitCommit(sent);
             assertTrue(notifications(event).isEmpty());
             lock.rollback();
@@ -237,7 +237,7 @@ abstract class KafkaMysqlFixture {
     void doesNotCommitWhenDeadLetterPublishFails() throws Exception {
         start(128);
         Event event = event(true);
-        var seed = send(event.key(), event.json(1));
+        var seed = send(event.key(), event.json());
         awaitCommit(seed);
         String malformed = "not-json-" + "x".repeat(2048);
         Logger logger = (Logger) LoggerFactory.getLogger(KAFKA_CONFIGURATION_LOGGER);
@@ -282,7 +282,7 @@ abstract class KafkaMysqlFixture {
             SseTestStream.open(origin, event.recipient(), expiry, null).close();
             RecordMetadata first;
             try (Connection lock = blockInsert(event)) {
-                first = send(event.key(), event.json(1));
+                first = send(event.key(), event.json());
                 database.awaitRowLockRequests(1);
                 await("Expected MySQL insert to time out", () -> !hasRowLockWait());
                 assertNotProcessed(first);
@@ -293,8 +293,8 @@ abstract class KafkaMysqlFixture {
             recipient.assertChange();
             assertEquals(event.recipient(), onlyNotification(event).recipient());
             awaitCommit(first);
-            awaitCommit(send(event.key(), event.json(1)));
-            awaitCommit(send(self.key(), self.json(1)));
+            awaitCommit(send(event.key(), event.json()));
+            awaitCommit(send(self.key(), self.json()));
             assertEquals(0, notifications(self).size());
             assertEquals(1, notifications(event).size());
             assertEquals(1, database.unreadCount(event.recipient()));
@@ -341,8 +341,8 @@ abstract class KafkaMysqlFixture {
             Map.entry("spring.kafka.producer.properties.delivery.timeout.ms", "3000"),
             Map.entry("spring.kafka.producer.properties.request.timeout.ms", "1000"),
             Map.entry("notification.kafka.enabled", true),
-            Map.entry("notification.kafka.topic", follow ? otherTopic : topic),
-            Map.entry("notification.kafka.group-id", follow ? otherTopic : group),
+            Map.entry("notification.kafka.comment-topic", follow ? otherTopic : topic),
+            Map.entry("notification.kafka.comment-group-id", follow ? otherTopic : group),
             Map.entry("notification.kafka.follow-topic", follow ? topic : otherTopic),
             Map.entry("notification.kafka.follow-group-id", follow ? group : otherTopic),
             Map.entry("server.port", "0"),
@@ -596,7 +596,7 @@ abstract class KafkaMysqlFixture {
         }
 
         String key() {
-            return follow ? actor : post;
+            return follow ? actor : comment;
         }
 
         String followJson(String action) {
@@ -606,22 +606,19 @@ abstract class KafkaMysqlFixture {
                 """.formatted(id, action, actor, actor, recipient);
         }
 
-        String json(int version) {
-            if (follow) {
-                return followJson("followed");
-            }
+        String json() {
+            return follow ? followJson("followed") : commentJson(null);
+        }
+
+        String commentJson(String parent) {
+            String receiver = parent == null
+                ? "\"parentCommentUuid\":null,\"postAuthorUuid\":\"%s\"".formatted(recipient)
+                : "\"parentCommentUuid\":\"%s\",\"parentCommentAuthorUuid\":\"%s\"".formatted(parent, recipient);
             return """
-                {
-                  "eventType": "COMMENT_CREATED",
-                  "schemaVersion": %d,
-                  "eventId": "%s",
-                  "occurredAt": "2026-12-04T09:00:00+09:00",
-                  "postUuid": "%s",
-                  "commentUuid": "%s",
-                  "commentAuthorUuid": "%s",
-                  "postAuthorUuid": "%s"
-                }
-                """.formatted(version, id(), post(), comment(), actor(), recipient());
+                {"eventId":"%s","eventType":"comment.post-comment.created","aggregateUuid":"%s",
+                 "occurredAt":"2026-12-11T09:22:10.082339Z",
+                 "payload":{"postUuid":"%s","commentUuid":"%s","commentAuthorUuid":"%s",%s}}
+                """.formatted(id, comment, post, comment, actor, receiver);
         }
     }
 

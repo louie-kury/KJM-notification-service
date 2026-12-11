@@ -44,6 +44,16 @@ public final class Notification {
         return create(eventId, commentAuthorUuid, postAuthorUuid, Type.COMMENT, new Target(postUuid), createdAt);
     }
 
+    public static Optional<Notification> createReply(
+        UUID eventId,
+        UUID postUuid,
+        UUID commentAuthorUuid,
+        UUID parentCommentAuthorUuid,
+        LocalDateTime createdAt
+    ) {
+        return create(eventId, commentAuthorUuid, parentCommentAuthorUuid, Type.REPLY, new Target(postUuid), createdAt);
+    }
+
     public static Optional<Notification> createFollow(
         UUID eventId,
         UUID actorUuid,
@@ -85,6 +95,7 @@ public final class Notification {
 
     public enum Type {
         COMMENT("새 댓글", "게시글에 새 댓글이 달렸습니다."),
+        REPLY("새 답글", "댓글에 새 답글이 달렸습니다."),
         FOLLOW("새 팔로워", "새 팔로워가 있습니다.");
 
         private final String title;
