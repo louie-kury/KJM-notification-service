@@ -1,10 +1,10 @@
 package com.louiekury.notification.adapter.out.mysql;
 
 import com.louiekury.notification.application.port.in.dto.NotificationResultDto;
-import com.louiekury.notification.application.port.out.CommentNotificationWritePort;
-import com.louiekury.notification.application.port.out.FollowNotificationWritePort;
 import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 import com.louiekury.notification.application.port.out.NotificationRetentionPort;
+import com.louiekury.notification.application.port.out.NotificationWritePort;
+import com.louiekury.notification.domain.model.Notification;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
@@ -25,8 +25,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 @DependsOn(NotificationSchemaConfiguration.VERIFICATION_BEAN)
-public class NotificationRepositoryAdapter implements NotificationRepositoryPort, CommentNotificationWritePort,
-        FollowNotificationWritePort, NotificationRetentionPort {
+public class NotificationRepositoryAdapter implements NotificationRepositoryPort,
+    NotificationWritePort, NotificationRetentionPort {
 
     private final NamedParameterJdbcTemplate jdbc;
 
@@ -35,55 +35,18 @@ public class NotificationRepositoryAdapter implements NotificationRepositoryPort
     }
 
     @Override
-    public boolean insertCommentNotification(
-        UUID notificationId,
-        UUID recipientId,
-        UUID actorId,
-        UUID eventId,
-        UUID postId,
-        LocalDateTime createdAt
-    ) {
-        var parameters = notificationParams(notificationId, recipientId, actorId, eventId, createdAt)
-            .addValue("type", "COMMENT")
-            .addValue("title", "새 댓글")
-            .addValue("content", "게시글에 새 댓글이 달렸습니다.")
-            .addValue("targetType", "POST")
-            .addValue("targetUuid", postId.toString());
-        return insertNotification(parameters);
-    }
-
-    @Override
-    public boolean insertFollowNotification(
-        UUID notificationId,
-        UUID recipientId,
-        UUID actorId,
-        UUID eventId,
-        LocalDateTime createdAt
-    ) {
-        var parameters = notificationParams(notificationId, recipientId, actorId, eventId, createdAt)
-            .addValue("type", "FOLLOW")
-            .addValue("title", "새 팔로워")
-            .addValue("content", "새 팔로워가 있습니다.")
-            .addValue("targetType", null)
-            .addValue("targetUuid", null);
-        return insertNotification(parameters);
-    }
-
-    private static MapSqlParameterSource notificationParams(
-        UUID notificationId,
-        UUID recipientId,
-        UUID actorId,
-        UUID eventId,
-        LocalDateTime createdAt
-    ) {
-        return params(recipientId)
-            .addValue("notificationId", notificationId.toString())
-            .addValue("actorId", actorId.toString())
-            .addValue("eventId", eventId.toString())
-            .addValue("createdAt", createdAt);
-    }
-
-    private boolean insertNotification(MapSqlParameterSource parameters) {
+    public boolean insertIfAbsent(Notification notification) {
+        var target = notification.getTarget();
+        var parameters = params(notification.getRecipientId())
+            .addValue("notificationId", notification.getNotificationId().toString())
+            .addValue("actorId", notification.getActorId().toString())
+            .addValue("eventId", notification.getEventId().toString())
+            .addValue("createdAt", notification.getCreatedAt())
+            .addValue("type", notification.getType().name())
+            .addValue("title", notification.getTitle())
+            .addValue("content", notification.getContent())
+            .addValue("targetType", target.map(Notification.Target::getType).orElse(null))
+            .addValue("targetUuid", target.map(value -> value.getId().toString()).orElse(null));
         try {
             jdbc.update(
                 """

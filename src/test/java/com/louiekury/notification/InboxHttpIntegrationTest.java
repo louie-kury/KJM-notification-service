@@ -1,6 +1,7 @@
 package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
+import com.louiekury.notification.application.port.in.command.CreateCommentNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase.Result;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
@@ -203,6 +204,87 @@ class InboxHttpIntegrationTest {
         String id = database.insert(recipient, null, CREATED_AT);
         database.setReadAt(id, readAt);
         return id;
+    }
+
+    @Test
+    @DisplayName("댓글과 팔로우의 행위자, 수신자, 문구, 이동 대상과 미읽음 생성 시각을 저장한다")
+    void storesCommentAndFollowFields() throws SQLException {
+        var comments = server.getBean(CreateCommentNotificationUseCase.class);
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        UUID commentEvent = UUID.randomUUID();
+        UUID followEvent = UUID.randomUUID();
+        UUID post = UUID.randomUUID();
+
+        assertEquals(
+            CreateCommentNotificationUseCase.Result.CREATED,
+            comments.create(commentEvent, post, actor, recipient)
+        );
+        assertEquals(Result.CREATED, follows.create(followEvent, actor, recipient));
+
+        String sql = """
+            SELECT uuid, event_id, actor_uuid, type, title, content, target_type, target_uuid, read_at, created_at
+            FROM notification WHERE recipient_uuid = ? ORDER BY type
+            """;
+        try (
+            var connection = database.connect();
+            var query = connection.prepareStatement(sql)
+        ) {
+            query.setString(1, reader);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                UUID commentId = UUID.fromString(rows.getString("uuid"));
+                assertEquals(commentEvent.toString(), rows.getString("event_id"));
+                assertEquals(other, rows.getString("actor_uuid"));
+                assertEquals("COMMENT", rows.getString("type"));
+                assertEquals("새 댓글", rows.getString("title"));
+                assertEquals("게시글에 새 댓글이 달렸습니다.", rows.getString("content"));
+                assertEquals("POST", rows.getString("target_type"));
+                assertEquals(post.toString(), rows.getString("target_uuid"));
+                assertNull(rows.getObject("read_at"));
+                LocalDateTime expected = LocalDateTime.ofInstant(RETENTION_NOW, ZoneOffset.UTC);
+                assertEquals(expected, rows.getObject("created_at", LocalDateTime.class));
+
+                assertTrue(rows.next());
+                UUID followId = UUID.fromString(rows.getString("uuid"));
+                assertFalse(commentId.equals(followId));
+                assertEquals(followEvent.toString(), rows.getString("event_id"));
+                assertEquals(other, rows.getString("actor_uuid"));
+                assertEquals("FOLLOW", rows.getString("type"));
+                assertEquals("새 팔로워", rows.getString("title"));
+                assertEquals("새 팔로워가 있습니다.", rows.getString("content"));
+                assertNull(rows.getString("target_type"));
+                assertNull(rows.getString("target_uuid"));
+                assertNull(rows.getObject("read_at"));
+                assertEquals(expected, rows.getObject("created_at", LocalDateTime.class));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("동일 이벤트가 동시에 도착해도 수신자마다 알림과 중복 기록을 한 건씩 저장한다")
+    void deduplicatesConcurrentDeliveriesPerRecipient() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID recipient = UUID.fromString(reader);
+
+        var duplicate = transactions.execute(status -> {
+            assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+            var retry = CompletableFuture.supplyAsync(() -> follows.create(event, actor, recipient));
+            assertDoesNotThrow(() -> database.awaitRowLockRequests("notification_event_receipt", 1));
+            return retry;
+        });
+        assertNotNull(duplicate);
+        assertEquals(Result.ALREADY_EXISTS, duplicate.get(10, TimeUnit.SECONDS));
+        assertEquals(Result.CREATED, follows.create(event, actor, UUID.fromString(other)));
+        for (String account : List.of(reader, other)) {
+            assertEquals(1, receiptCount(account, event));
+            assertEquals(1, inboxIds(account).size());
+        }
     }
 
     @Test
