@@ -21,7 +21,7 @@
 
 Gateway의 `GET /notification-service/api/notifications/stream`에 `Authorization: Bearer <access_token>`과 `Accept: text/event-stream` 헤더를 보낸다. 서비스 경로는 `GET /api/notifications/stream`이다. 계정은 Gateway 내부 신원에서 결정하고 토큰은 헤더로만 전달한다.
 
-연결에 성공하면 `200 text/event-stream`과 `:connected` 주석이 도착한다. 유지 신호는 30초마다 보내는 `:heartbeat` 주석이다. 댓글 알림이 새로 저장되거나 개별·전체 읽음으로 미읽음 행이 변경되면, 커밋 후 해당 계정의 열린 연결마다 다음 이벤트를 보낸다.
+연결에 성공하면 `200 text/event-stream`과 `:connected` 주석이 도착한다. 유지 신호는 30초마다 보내는 `:heartbeat` 주석이다. 댓글·대댓글·팔로우 알림이 새로 저장되거나 개별·전체 읽음으로 미읽음 행이 변경되면, 커밋 후 해당 계정의 열린 연결마다 다음 이벤트를 보낸다.
 
 ```text
 event:UNREAD_COUNT_CHANGED
@@ -29,7 +29,7 @@ data:{}
 
 ```
 
-클라이언트는 이벤트를 받을 때 미읽음 수를 재조회한다. 중복 댓글, 자기 댓글, 반복 읽음, 변경 없는 모두 읽음, 롤백에서는 이벤트가 발생하지 않는다. 이벤트 이력은 보관하지 않으므로 재접속 직후에는 목록과 미읽음 수를 모두 조회한다.
+클라이언트는 이벤트를 받을 때 미읽음 수를 재조회한다. 중복 이벤트, 자기 댓글·자기 대댓글·자기 팔로우, 반복 읽음, 변경 없는 모두 읽음, 롤백에서는 이벤트가 발생하지 않는다. 이벤트 이력은 보관하지 않으므로 재접속 직후에는 목록과 미읽음 수를 모두 조회한다.
 
 스트림 응답을 시작하기 전에 인증에 실패하거나 연결 준비 중 내부 토큰이 만료되면 `401 UNAUTHORIZED`를 반환한다. 인스턴스의 연결 한도(기본 64개)에 도달하거나 준비 중 해당 연결의 대기열이 가득 차면 `503 NOTIFICATION_STREAM_UNAVAILABLE`을 반환한다. 응답이 시작된 뒤에는 내부 토큰 만료, 전송 실패, 대기열 포화 시 해당 연결만 종료한다.
 
@@ -52,7 +52,7 @@ data:{}
 | 팔로우·재팔로우 | 팔로우를 받은 사용자에게 보낸다. 재팔로우는 새 이벤트로 처리하고 언팔로우는 제외한다. |
 | 신고 검토 완료 | 신고자에게 완료 사실만 알린다. |
 
-- 같은 이벤트를 다시 받아도 동일 수신자에게 알림은 한 건이다. 생성은 서비스가 처리하는 도메인 이벤트에서 시작한다.
+- 댓글·대댓글·팔로우 알림은 서비스가 주입받은 `Clock`의 현재 시각을 UTC 초 단위로 잘라 각각 `Notification.createComment`, `Notification.createReply`, `Notification.createFollow`에 전달한다. 두 서비스는 `NotificationWritePort.insertIfAbsent`를 통해 같은 수신자와 이벤트 ID에 대해 알림을 한 건만 저장한다.
 - 내부 outbox 발행은 7단계 후속 구현 범위다. 직전 실패부터 10초·1분·5분을 기다려 최대 세 번 재시도한다. 마지막 재시도도 실패하면 운영자가 수동 재처리하고, 발행에 성공한 기록은 7일 보관한다.
 
 ### 읽은 알림 정리와 중복 방지
@@ -63,40 +63,67 @@ data:{}
 
 이관 중 구버전 앱이 계속 저장하면 해당 알림의 중복 판정 키가 빠질 수 있다. 이관 시작부터 새 버전 전환 완료까지 알림 쓰기 일시 중지 시점을 조율하고, 전환 전에 키 누락이 0건인지 확인한다. 서비스도 기동 중 두 테이블의 구조·키·정리 인덱스와 기존 알림의 중복 판정 키 누락 여부를 읽기 전용으로 확인한다. 필요한 구조나 키가 빠져 있으면 기동을 중단한다. [팀 개발 서버 기동](../README.md#팀-개발-서버-기동)
 
+## 팔로우 알림 생성
+
+[멤버 #35 재합의](https://github.com/louie-kury/KJH-member-service/issues/35#issuecomment-7617736804)에 따라 멤버 서비스가 팔로우 확정 시 양쪽 회원의 유효성을 판단한다. 확정 전 탈퇴 정리가 끝났으면 이벤트를 발행하지 않는다. 확정 후 어느 쪽이 탈퇴해도 지연된 이벤트를 처리한다. 알림 서비스는 `member.profile.v1`을 구독하거나 현재 회원 상태를 조회하지 않는다. 행위자 프로필 없이도 저장한 문구를 표시한다. 탈퇴를 이유로 기존 알림을 삭제하지 않으며 탈퇴 회원의 미읽음 알림과 식별자 보관 기간은 후속 정책으로 남긴다.
+
+- `member.follow.v1`의 키와 본문은 UTF-8이다. 본문은 JSON 객체 한 개이며 `eventId`는 UUID, `occurredAt`은 UTC 오프셋이 포함된 날짜·시간이다. Kafka 키, `aggregateUuid`, `payload.followerUuid`는 같은 소문자 표준 UUID 문자열이어야 한다. `payload.followingUuid`는 수신자 UUID다.
+- `eventType`이 `member.follow.followed`이면 행위자와 수신자를 각각 `followerUuid`, `followingUuid`로 매핑한다. `member.follow.unfollowed`도 같은 검증을 거쳐 오프셋만 커밋한다. 미지원 유형, 필수값 누락, 키 불일치 등은 재시도 없이 `member.follow.v1.dlt`로 보낸다. [소비 실패와 재처리](#소비-실패와-재처리)
+
+팔로우 리스너는 `CreateFollowNotificationUseCase.create(eventId, actorUuid, recipientUuid)`를 호출한다. 행위자와 수신자가 같으면 저장을 건너뛴다. 최초 호출은 수신자와 이벤트 ID의 중복 판정 기록과 미읽음 `FOLLOW` 알림 한 건을 같은 트랜잭션에 저장한다. 내용은 “새 팔로워가 있습니다.”이며 이동 대상은 `target=null`이다.
+
+같은 수신자와 이벤트 ID로 다시 호출하면 기존 UUID와 최초 읽음 시각을 유지한다. 정리한 알림도 다시 만들지 않는다. 재팔로우는 새 이벤트 ID로 한 건을 추가한다. 저장에 실패하면 중복 판정 기록도 롤백한다. 최초 저장이 커밋된 뒤에만 수신자에게 생성 신호를 보낸다.
+
 ## Kafka 댓글 등록 이벤트
 
-- 원본 토픽은 `community.comment-created.v1`이고 실패 토픽은 `community.comment-created.v1.dlt`다. 격리 환경은 별도 토픽과 그룹을 설정한다. Kafka 키는 본문의 `postUuid`와 동일한 소문자 표준 UUID 문자열이다. 키와 JSON 본문은 UTF-8이다.
-- 댓글 서비스는 최상위 댓글의 저장이 끝난 뒤 발행하며 생산자가 한 번 발급한 `eventId`와 같은 데이터를 재발행에 사용한다. 게시글 작성자는 게시글 상세 응답의 `data.author.memberId`에서 가져온다. 팀 댓글 서비스의 실제 발행 연동과 공유 브로커 적용은 별도 확인 범위다. [게시글 상세 API](https://github.com/louie-kury/KGB-board-service/blob/eb0bc036312b0cdbb1985c695a0e81e8ddf95aba/src/main/java/com/louiekury/board/post/adapter/in/web/PostController.java#L72) · [이슈 #11](https://github.com/louie-kury/KJM-notification-service/issues/11)
-- 본문은 아래 필드가 필수다. `schemaVersion`은 정수, `occurredAt`은 오프셋을 포함한 ISO 8601 시각이고, ID와 식별자는 UUID 문자열이다. `parentCommentUuid`는 생략하거나 `null`을 사용한다. 값이 있으면 처리 실패로 분류한다.
+[댓글 서비스 발행 계약](https://github.com/louie-kury/KGB-comment-service/blob/c17dc6333517c8bedcaf7c899d36950a6e21a647/deploy/README.md#댓글-등록-이벤트)에 따라 `comment.post-comment.v2`만 구독한다. 기본 그룹은 `notification-comment-created-v2`, 실패 토픽은 `comment.post-comment.v2.dlt`다. [단독 전환 합의](https://github.com/louie-kury/KGB-comment-service/issues/18#issuecomment-7624317527)에 따라 v1 잔여 이벤트는 소비하거나 복구하지 않는다.
+
+키는 생성된 댓글의 소문자 표준 UUID를 UTF-8로 인코딩한 값이다. 본문의 `aggregateUuid`, `payload.commentUuid`와 정확히 일치해야 한다. 본문은 UTF-8 JSON 객체로, 아래 예시의 `eventType`, UUID인 `eventId`, 오프셋을 포함한 ISO 8601 시각 `occurredAt`, `aggregateUuid`와 `payload` 객체가 필수다. 생산자는 재발행 시 기존 이벤트 ID와 본문을 유지한다.
+
+`payload`에서 `postUuid`, `commentUuid`, `commentAuthorUuid`는 필수 UUID다. `parentCommentUuid`를 생략하면 실패한다. 명시적 `null`과 UUID를 다음과 같이 구분한다.
+
+| `parentCommentUuid` | 필수 수신자 UUID | 유형과 표시 문구 |
+| --- | --- | --- |
+| `null` | `postAuthorUuid` | `COMMENT` · 새 댓글 · 게시글에 새 댓글이 달렸습니다. |
+| 직계 부모 댓글 UUID | `parentCommentAuthorUuid` | `REPLY` · 새 답글 · 댓글에 새 답글이 달렸습니다. |
+
+다음 대댓글 예시의 Kafka 키는 `fc621f53-92d5-4a83-be2e-75099da1de34`다.
 
 ```json
 {
-  "eventType": "COMMENT_CREATED",
-  "schemaVersion": 1,
+  "eventType": "comment.post-comment.created",
   "eventId": "d6403ab1-2aa5-4699-8e48-d427b5dace92",
-  "occurredAt": "2026-12-04T12:00:00+09:00",
-  "postUuid": "a5165580-295f-4898-8827-949d589861a5",
-  "commentUuid": "fc621f53-92d5-4a83-be2e-75099da1de34",
-  "commentAuthorUuid": "18243df3-54bc-4429-badf-44141ab7f0a2",
-  "postAuthorUuid": "83eac7dd-3bef-4619-86f6-09563a07cfbb"
+  "aggregateUuid": "fc621f53-92d5-4a83-be2e-75099da1de34",
+  "occurredAt": "2026-12-11T03:00:00.123456Z",
+  "payload": {
+    "postUuid": "a5165580-295f-4898-8827-949d589861a5",
+    "commentUuid": "fc621f53-92d5-4a83-be2e-75099da1de34",
+    "commentAuthorUuid": "18243df3-54bc-4429-badf-44141ab7f0a2",
+    "parentCommentUuid": "8a348248-303d-4f97-9e0f-5339e9d0a47c",
+    "parentCommentAuthorUuid": "83eac7dd-3bef-4619-86f6-09563a07cfbb"
+  }
 }
 ```
 
-알림의 수신자는 `postAuthorUuid`, 행위자는 `commentAuthorUuid`다. 두 값이 같으면 알림을 저장하지 않고 소비를 완료한다. 최초 저장 시 별개 알림 UUID와 UTC 저장 시각, `type=COMMENT`, 제목 “새 댓글”, 내용 “게시글에 새 댓글이 달렸습니다.”, `target_type=POST`, `target_uuid=postUuid`, `read_at=NULL`을 쓴다. 같은 수신자·이벤트 ID를 다시 받으면 기존 알림과 읽음 시각을 보존한다. 읽은 알림이 이미 삭제됐다면 중복 판정 키로 재생성을 막는다.
+대댓글은 깊이와 관계없이 직계 부모 작성자만 수신한다. 수신자가 `commentAuthorUuid`와 같으면 저장 없이 소비를 완료한다. 두 유형 모두 최초 저장 시 새 알림 UUID와 UTC 저장 시각, `target_type=POST`, `target_uuid=postUuid`, `read_at=NULL`을 쓴다. 같은 수신자·이벤트 ID를 다시 받으면 기존 알림과 읽음 시각을 보존한다. 읽은 알림이 이미 삭제됐다면 중복 판정 키로 재생성을 막는다.
 
-### 소비 실패와 재처리
+## 소비 실패와 재처리
 
 | 조건 | 처리 |
 | --- | --- |
-| 저장·중복 처리·자기 댓글 제외 성공 | DB 트랜잭션이 끝난 뒤 수동 ACK로 오프셋을 커밋한다. |
+| 저장·중복 처리·자기 댓글·자기 대댓글·자기 팔로우·언팔로우 제외 성공 | 저장 시에는 DB 커밋 후, 제외 시에는 처리 완료 후 수동 ACK로 오프셋을 커밋한다. |
 | DB 처리 성공 후 ACK 실패 | 오프셋 커밋 실패로 처리하고 1초 간격으로 재처리를 시도한다. 이 실패는 DLT로 보내지 않는다. 저장 후 재수신해도 기존 행이 유지된다. |
 | 일시적 DB 장애 | 원본 오프셋을 미커밋 상태로 유지하고 최초 시도 뒤 1초 간격으로 최대 세 번 재시도한다. 이후에도 실패하면 DLT로 보낸다. |
-| 잘못된 본문·키·버전 또는 영구 저장 실패 | 원본 키·본문과 원본 토픽·파티션·오프셋 및 오류 유형을 담은 레코드를 같은 파티션 번호의 DLT에 보낸다. |
+| 잘못된 본문·키·이벤트 유형 또는 영구 저장 실패 | 원본 키·본문과 원본 토픽·파티션·오프셋 및 오류 유형을 담은 레코드를 같은 파티션 번호의 DLT에 보낸다. |
 | DLT 발행 결과 | 브로커의 DLT 발행 성공을 확인한 뒤 원본 오프셋을 커밋한다. 발행 실패 시 원본 오프셋은 미커밋 상태로 남는다. 발행 성공과 오프셋 커밋 사이에 중단되면 DLT 레코드가 중복될 수 있다. |
 
-DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존 `eventId`와 Kafka 키를 유지해 원본 토픽에 발행한다. 입력이 손상돼 식별자를 알 수 없으면 생산자 원본을 확인한다. 오프셋과 MySQL 저장 결과를 대조해 재처리 결과를 확인한다. [로컬 기동과 통합 테스트](../README.md#kafka-댓글-소비-기동)
+DLT를 재처리할 때는 원인을 먼저 해결한 다음 이벤트의 기존 `eventId`와 Kafka 키를 유지해 원본 토픽에 발행한다. 입력이 손상돼 식별자를 알 수 없으면 생산자 원본을 확인한다. 오프셋과 MySQL 저장 결과를 대조해 재처리 결과를 확인한다. [로컬 기동과 통합 테스트](../README.md#kafka-댓글-및-팔로우-소비-기동)
 
 ## 원본과 조회 모델
+
+댓글·대댓글·팔로우 알림을 생성할 때 JDBC로 중복 판정 키를 먼저 등록하고 같은 트랜잭션에서 Spring Data JPA로 알림을 저장한다. 키가 이미 있으면 생성을 건너뛰고, 알림 저장이 실패하면 키 등록도 롤백한다.
+
+목록·단건 조회, 건수 집계, 개별 읽음 처리와 모두 읽음 대상 ID 조회에는 JPA를 사용한다. 목록의 시작 위치가 `Integer.MAX_VALUE`를 넘으면 JDBC로 조회한다. 모두 읽음의 ID 순서 갱신과 읽은 알림의 배치 삭제에도 JDBC를 사용한다.
 
 | 테이블 | 역할과 제약 |
 | --- | --- |

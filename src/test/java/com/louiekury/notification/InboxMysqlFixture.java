@@ -179,15 +179,20 @@ record InboxMysqlFixture(String url, String user, String password) {
     }
 
     void awaitRowLockRequests(int count) throws SQLException, InterruptedException {
+        awaitRowLockRequests("notification", count);
+    }
+
+    void awaitRowLockRequests(String table, int count) throws SQLException, InterruptedException {
         String sql = """
             SELECT COUNT(DISTINCT waiting.REQUESTING_THREAD_ID)
             FROM performance_schema.data_lock_waits waiting
             JOIN performance_schema.data_locks locks
               ON locks.ENGINE_LOCK_ID = waiting.REQUESTING_ENGINE_LOCK_ID
-            WHERE locks.OBJECT_SCHEMA = DATABASE() AND locks.OBJECT_NAME = 'notification'
+            WHERE locks.OBJECT_SCHEMA = DATABASE() AND locks.OBJECT_NAME = ?
             """;
         Instant deadline = Instant.now().plus(Duration.ofSeconds(5));
         try (Connection connection = connect(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, table);
             while (Instant.now().isBefore(deadline)) {
                 try (ResultSet result = statement.executeQuery()) {
                     if (result.next() && result.getInt(1) >= count) {

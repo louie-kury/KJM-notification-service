@@ -4,7 +4,7 @@ import java.util.UUID;
 
 public interface CreateCommentNotificationUseCase {
 
-    Result create(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID postAuthorUuid);
+    Result create(UUID eventId, UUID postUuid, UUID commentAuthorUuid, UUID recipientUuid, boolean reply);
 
     enum Result {
         CREATED,
