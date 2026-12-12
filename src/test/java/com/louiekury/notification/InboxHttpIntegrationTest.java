@@ -1,7 +1,11 @@
 package com.louiekury.notification;
 
 import com.louiekury.notification.adapter.in.web.security.GatewayTestToken;
+import com.louiekury.notification.application.port.in.command.CreateCommentNotificationUseCase;
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase.Result;
+import com.louiekury.notification.application.port.in.command.CreateFollowNotificationUseCase;
 import com.louiekury.notification.application.port.in.command.ReadNotificationUseCase;
+import com.louiekury.notification.application.port.out.NotificationRepositoryPort;
 import com.louiekury.notification.application.service.command.PurgeReadNotificationsService;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -43,6 +47,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import static com.louiekury.notification.InboxMysqlFixture.CREATED_AT;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -107,6 +112,13 @@ class InboxHttpIntegrationTest {
     @AfterEach
     void deleteFixtures() throws Exception {
         database.deleteRecipientFixtures(reader, other);
+        try (var connection = database.connect();
+             var statement = connection.prepareStatement(
+                 "DELETE FROM notification_event_receipt WHERE recipient_uuid IN (?, ?)")) {
+            statement.setString(1, reader);
+            statement.setString(2, other);
+            statement.executeUpdate();
+        }
     }
 
     @Test
@@ -202,6 +214,238 @@ class InboxHttpIntegrationTest {
         return id;
     }
 
+    @Test
+    @DisplayName("댓글과 팔로우의 행위자, 수신자, 문구, 이동 대상과 미읽음 생성 시각을 저장한다")
+    void storesCommentAndFollowFields() throws SQLException {
+        var comments = server.getBean(CreateCommentNotificationUseCase.class);
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        UUID commentEvent = UUID.randomUUID();
+        UUID followEvent = UUID.randomUUID();
+        UUID post = UUID.randomUUID();
+
+        assertEquals(
+            CreateCommentNotificationUseCase.Result.CREATED,
+            comments.create(commentEvent, post, actor, recipient, false)
+        );
+        assertEquals(Result.CREATED, follows.create(followEvent, actor, recipient));
+
+        String sql = """
+            SELECT uuid, event_id, actor_uuid, type, title, content, target_type, target_uuid, read_at, created_at
+            FROM notification WHERE recipient_uuid = ? ORDER BY type
+            """;
+        try (
+            var connection = database.connect();
+            var query = connection.prepareStatement(sql)
+        ) {
+            query.setString(1, reader);
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                UUID commentId = UUID.fromString(rows.getString("uuid"));
+                assertEquals(commentEvent.toString(), rows.getString("event_id"));
+                assertEquals(other, rows.getString("actor_uuid"));
+                assertEquals("COMMENT", rows.getString("type"));
+                assertEquals("새 댓글", rows.getString("title"));
+                assertEquals("게시글에 새 댓글이 달렸습니다.", rows.getString("content"));
+                assertEquals("POST", rows.getString("target_type"));
+                assertEquals(post.toString(), rows.getString("target_uuid"));
+                assertNull(rows.getObject("read_at"));
+                LocalDateTime expected = LocalDateTime.ofInstant(RETENTION_NOW, ZoneOffset.UTC);
+                assertEquals(expected, rows.getObject("created_at", LocalDateTime.class));
+
+                assertTrue(rows.next());
+                UUID followId = UUID.fromString(rows.getString("uuid"));
+                assertFalse(commentId.equals(followId));
+                assertEquals(followEvent.toString(), rows.getString("event_id"));
+                assertEquals(other, rows.getString("actor_uuid"));
+                assertEquals("FOLLOW", rows.getString("type"));
+                assertEquals("새 팔로워", rows.getString("title"));
+                assertEquals("새 팔로워가 있습니다.", rows.getString("content"));
+                assertNull(rows.getString("target_type"));
+                assertNull(rows.getString("target_uuid"));
+                assertNull(rows.getObject("read_at"));
+                assertEquals(expected, rows.getObject("created_at", LocalDateTime.class));
+                assertFalse(rows.next());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("동일 이벤트가 동시에 도착해도 수신자마다 알림과 중복 기록을 한 건씩 저장한다")
+    void deduplicatesConcurrentDeliveriesPerRecipient() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.randomUUID();
+        UUID recipient = UUID.fromString(reader);
+
+        var duplicate = transactions.execute(status -> {
+            assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+            var retry = CompletableFuture.supplyAsync(() -> follows.create(event, actor, recipient));
+            assertDoesNotThrow(() -> database.awaitRowLockRequests("notification_event_receipt", 1));
+            return retry;
+        });
+        assertNotNull(duplicate);
+        assertEquals(Result.ALREADY_EXISTS, duplicate.get(10, TimeUnit.SECONDS));
+        assertEquals(Result.CREATED, follows.create(event, actor, UUID.fromString(other)));
+        for (String account : List.of(reader, other)) {
+            assertEquals(1, receiptCount(account, event));
+            assertEquals(1, inboxIds(account).size());
+        }
+    }
+
+    @Test
+    @DisplayName("팔로우는 첫 커밋과 재팔로우에만 수신자에게 전송하고 읽음과 정리 이력을 보존한다")
+    void createsFollowOnceAndSignalsOnlyAfterCommit() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        Instant expiry = Instant.now().plusSeconds(10);
+        try (
+            var stream = SseTestStream.open(httpOrigin, reader, expiry, null);
+            var outsider = SseTestStream.open(httpOrigin, other, expiry, null)
+        ) {
+            assertEquals(Result.SELF_FOLLOW, follows.create(event, recipient, recipient));
+            assertEquals(0, receiptCount(reader, event));
+            assertEquals(0, unreadCount(reader));
+            stream.assertQuiet();
+
+            transactions.executeWithoutResult(status -> {
+                assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+                assertDoesNotThrow(stream::assertQuiet);
+            });
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, unreadCount(reader));
+            assertEquals(0, unreadCount(other));
+            var row = send("GET", INBOX, reader).success().path("content").get(0);
+            assertEquals("FOLLOW", row.path("type").asString());
+            assertTrue(row.path("target").isNull());
+            assertTrue(row.path("readAt").isNull());
+            String id = row.path("notificationId").asString();
+            send("PATCH", readPath(id), reader).success();
+            stream.assertChange();
+            var firstRead = database.readAt(id);
+            assertNotNull(firstRead);
+            assertEquals(Result.ALREADY_EXISTS, follows.create(event, actor, recipient));
+            assertEquals(List.of(id), inboxIds(reader));
+            assertEquals(firstRead, database.readAt(id));
+            assertEquals(0, unreadCount(reader));
+            stream.assertQuiet();
+
+            UUID next = UUID.randomUUID();
+            assertEquals(Result.CREATED, follows.create(next, actor, recipient));
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, next));
+            assertEquals(2, inboxIds(reader).size());
+            assertEquals(1, unreadCount(reader));
+            database.setReadAt(id, RETENTION_CUTOFF);
+            assertEquals(1, purgeService().purgeExpired());
+            assertEquals(Result.ALREADY_EXISTS, follows.create(event, actor, recipient));
+            assertEquals(1, inboxIds(reader).size());
+            assertFalse(inboxIds(reader).contains(id));
+            stream.assertQuiet();
+            outsider.assertQuiet();
+            stream.assertEnd(10);
+            outsider.assertEnd(3);
+        }
+    }
+
+    @Test
+    @DisplayName("팔로우 롤백과 저장 실패 시 중복 기록과 SSE가 없고 같은 이벤트를 재시도할 수 있다")
+    void rollsBackFollowReceiptAndSignal() throws Exception {
+        var follows = server.getBean(CreateFollowNotificationUseCase.class);
+        UUID event = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        try (var stream = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(6), null)) {
+            var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+            transactions.executeWithoutResult(status -> {
+                assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+                status.setRollbackOnly();
+            });
+            assertEquals(0, receiptCount(reader, event));
+            assertTrue(inboxIds(reader).isEmpty());
+            stream.assertQuiet();
+
+            // 중복 기록 없이 알림만 남겨 두면 두 번째 INSERT에서 유일 키 충돌이 발생한다.
+            String existing;
+            try (var connection = database.connect()) {
+                existing = database.insertNotification(connection, reader, null, CREATED_AT, event.toString());
+            }
+            assertThrows(DataAccessException.class, () -> follows.create(event, actor, recipient));
+            assertEquals(0, receiptCount(reader, event));
+            assertEquals(List.of(existing), inboxIds(reader));
+            stream.assertQuiet();
+
+            database.deleteRecipientFixtures(reader, other);
+            assertEquals(Result.CREATED, follows.create(event, actor, recipient));
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, inboxIds(reader).size());
+            assertEquals(1, unreadCount(reader));
+            stream.assertEnd(6);
+        }
+    }
+
+    @Test
+    @DisplayName("답글 저장을 롤백하면 이력과 SSE가 남지 않고 같은 이벤트를 다시 저장할 수 있다")
+    void rollsBackReplyAndSignalsOnlyOnCommittedRetry() throws Exception {
+        var comments = server.getBean(CreateCommentNotificationUseCase.class);
+        var transactions = new TransactionTemplate(server.getBean(PlatformTransactionManager.class));
+        UUID event = UUID.randomUUID();
+        UUID post = UUID.randomUUID();
+        UUID actor = UUID.fromString(other);
+        UUID recipient = UUID.fromString(reader);
+        try (var stream = SseTestStream.open(httpOrigin, reader, Instant.now().plusSeconds(8), null)) {
+            transactions.executeWithoutResult(status -> {
+                assertEquals(CreateCommentNotificationUseCase.Result.CREATED,
+                    comments.create(event, post, actor, recipient, true));
+                status.setRollbackOnly();
+            });
+            assertEquals(0, receiptCount(reader, event));
+            assertTrue(inboxIds(reader).isEmpty());
+            stream.assertQuiet();
+
+            transactions.executeWithoutResult(status -> {
+                assertEquals(CreateCommentNotificationUseCase.Result.CREATED,
+                    comments.create(event, post, actor, recipient, true));
+                assertDoesNotThrow(stream::assertQuiet);
+            });
+            stream.assertChange();
+            assertEquals(1, receiptCount(reader, event));
+            assertEquals(1, unreadCount(reader));
+            var rows = send("GET", INBOX, reader).success().path("content");
+            assertEquals(1, rows.size());
+            assertEquals("REPLY", rows.get(0).path("type").asString());
+            var target = rows.get(0).path("target");
+            assertEquals("POST", target.path("type").asString());
+            assertEquals(post.toString(), target.path("id").asString());
+            stream.assertQuiet();
+        }
+    }
+
+    private static int receiptCount(String recipient, UUID event) throws SQLException {
+        try (
+            var connection = database.connect();
+            var query = connection.prepareStatement(
+                """
+                SELECT COUNT(*) FROM notification_event_receipt WHERE recipient_uuid = ? AND event_id = ?
+                """
+            )
+        ) {
+            query.setString(1, recipient);
+            query.setString(2, event.toString());
+            try (var rows = query.executeQuery()) {
+                assertTrue(rows.next());
+                return rows.getInt(1);
+            }
+        }
+    }
+
     private static List<String> inboxIds(String recipient) {
         var content = send("GET", INBOX, recipient).success().path("content");
         List<String> ids = new ArrayList<>();
@@ -221,6 +465,25 @@ class InboxHttpIntegrationTest {
         Clock fixedRetentionClock() {
             return Clock.fixed(RETENTION_NOW, ZoneOffset.UTC);
         }
+    }
+
+    @Test
+    @DisplayName("실제 저장소는 일반 오프셋과 정수 경계 전후의 긴 오프셋을 처리한다")
+    void handlesLongOffsetsAcrossIntegerBoundary() throws SQLException {
+        var repository = server.getBean(NotificationRepositoryPort.class);
+        UUID recipient = UUID.fromString(reader);
+        String older = database.insert(reader, null, CREATED_AT);
+        database.insert(reader, null, CREATED_AT.plusSeconds(1));
+        database.insert(other, null, CREATED_AT.plusSeconds(2));
+
+        var page = repository.findPage(recipient, 1L, 2);
+        assertEquals(1, page.size());
+        assertEquals(older, page.get(0).getNotificationId());
+        long boundary = Integer.MAX_VALUE;
+        assertTrue(repository.findPage(recipient, boundary - 1, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary + 1, 2).isEmpty());
+        assertTrue(repository.findPage(recipient, boundary * 50, 50).isEmpty());
     }
 
     @Test
