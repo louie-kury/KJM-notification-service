@@ -42,6 +42,12 @@ notification:
     comment-group-id: notification-comment-created-v2
     follow-topic: member.follow.v1
     follow-group-id: notification-member-follow-v1
+    post-like-enabled: ${NOTIFICATION_KAFKA_POST_LIKE_ENABLED:false}
+    post-like-topic: board.post-like.v1
+    post-like-group-id: notification-post-like-v1
+    comment-like-enabled: ${NOTIFICATION_KAFKA_COMMENT_LIKE_ENABLED:false}
+    comment-like-topic: comment.comment-like.v1
+    comment-like-group-id: notification-comment-like-v1
 
 springdoc:
   api-docs:

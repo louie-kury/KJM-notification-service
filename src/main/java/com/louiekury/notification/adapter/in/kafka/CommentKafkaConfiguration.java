@@ -33,12 +33,26 @@ class CommentKafkaConfiguration {
     private static final long RETRY_INTERVAL_MILLIS = 1_000L;
 
     private final String followTopic;
+    private final String postLikeTopic;
+    private final String commentLikeTopic;
 
-    CommentKafkaConfiguration(@Value("${notification.kafka.follow-topic}") String followTopic) {
+    CommentKafkaConfiguration(
+        @Value("${notification.kafka.follow-topic}") String followTopic,
+        @Value("${notification.kafka.post-like-topic}") String postLikeTopic,
+        @Value("${notification.kafka.comment-like-topic}") String commentLikeTopic
+    ) {
         this.followTopic = followTopic;
+        this.postLikeTopic = postLikeTopic;
+        this.commentLikeTopic = commentLikeTopic;
     }
 
     private String eventName(ConsumerRecord<?, ?> record) {
+        if (commentLikeTopic.equals(record.topic())) {
+            return "Comment like";
+        }
+        if (postLikeTopic.equals(record.topic())) {
+            return "Post like";
+        }
         return followTopic.equals(record.topic()) ? "Follow" : "Comment";
     }
 

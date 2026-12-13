@@ -68,17 +68,36 @@ abstract class KafkaMysqlFixture {
     private static final String KAFKA_CONFIGURATION_LOGGER =
         "com.louiekury.notification.adapter.in.kafka.CommentKafkaConfiguration";
 
-    private final boolean follow;
+    private final EventKind kind;
     private final String topic;
     private final String otherTopic;
     private final String group;
     private final TopicPartition input;
     private final TopicPartition dlt;
 
+    enum EventKind {
+        COMMENT("Comment", ".comment.post-comment.v2"),
+        FOLLOW("Follow", ".member.follow.v1"),
+        POST_LIKE("Post like", ".board.post-like.v1"),
+        COMMENT_LIKE("Comment like", ".comment.comment-like.v1");
+
+        private final String logName;
+        private final String topicSuffix;
+
+        EventKind(String logName, String topicSuffix) {
+            this.logName = logName;
+            this.topicSuffix = topicSuffix;
+        }
+    }
+
     KafkaMysqlFixture(boolean follow) {
-        this.follow = follow;
+        this(follow ? EventKind.FOLLOW : EventKind.COMMENT);
+    }
+
+    KafkaMysqlFixture(EventKind kind) {
+        this.kind = kind;
         String prefix = "notification-test-" + UUID.randomUUID();
-        topic = prefix + (follow ? ".member.follow.v1" : ".comment.post-comment.v2");
+        topic = prefix + kind.topicSuffix;
         otherTopic = prefix + ".unused";
         group = topic + "-group";
         input = new TopicPartition(topic, 0);
@@ -245,7 +264,7 @@ abstract class KafkaMysqlFixture {
         AppenderBase<ILoggingEvent> failures = new AppenderBase<>() {
             @Override
             protected void append(ILoggingEvent log) {
-                if (log.getFormattedMessage().contains((follow ? "Follow" : "Comment") + " event DLT publish failed")) {
+                if (log.getFormattedMessage().contains(kind.logName + " event DLT publish failed")) {
                     failedPublish.countDown();
                 }
             }
@@ -341,10 +360,16 @@ abstract class KafkaMysqlFixture {
             Map.entry("spring.kafka.producer.properties.delivery.timeout.ms", "3000"),
             Map.entry("spring.kafka.producer.properties.request.timeout.ms", "1000"),
             Map.entry("notification.kafka.enabled", true),
-            Map.entry("notification.kafka.comment-topic", follow ? otherTopic : topic),
-            Map.entry("notification.kafka.comment-group-id", follow ? otherTopic : group),
-            Map.entry("notification.kafka.follow-topic", follow ? topic : otherTopic),
-            Map.entry("notification.kafka.follow-group-id", follow ? group : otherTopic),
+            Map.entry("notification.kafka.comment-topic", kind == EventKind.COMMENT ? topic : otherTopic),
+            Map.entry("notification.kafka.comment-group-id", kind == EventKind.COMMENT ? group : otherTopic),
+            Map.entry("notification.kafka.follow-topic", kind == EventKind.FOLLOW ? topic : otherTopic),
+            Map.entry("notification.kafka.follow-group-id", kind == EventKind.FOLLOW ? group : otherTopic),
+            Map.entry("notification.kafka.post-like-enabled", kind == EventKind.POST_LIKE),
+            Map.entry("notification.kafka.post-like-topic", kind == EventKind.POST_LIKE ? topic : otherTopic),
+            Map.entry("notification.kafka.post-like-group-id", group),
+            Map.entry("notification.kafka.comment-like-enabled", kind == EventKind.COMMENT_LIKE),
+            Map.entry("notification.kafka.comment-like-topic", kind == EventKind.COMMENT_LIKE ? topic : otherTopic),
+            Map.entry("notification.kafka.comment-like-group-id", group),
             Map.entry("server.port", "0"),
             Map.entry("server.address", "127.0.0.1"),
             Map.entry("notification.gateway.internal-token-secret", GatewayTestToken.RAW_SECRET),
@@ -596,7 +621,11 @@ abstract class KafkaMysqlFixture {
         }
 
         String key() {
-            return follow ? actor : comment;
+            return switch (kind) {
+                case COMMENT, COMMENT_LIKE -> comment;
+                case FOLLOW -> actor;
+                case POST_LIKE -> post;
+            };
         }
 
         String followJson(String action) {
@@ -607,7 +636,19 @@ abstract class KafkaMysqlFixture {
         }
 
         String json() {
-            return follow ? followJson("followed") : commentJson(null);
+            return switch (kind) {
+                case COMMENT -> commentJson(null);
+                case FOLLOW -> followJson("followed");
+                case POST_LIKE -> """
+                    {"eventId":"%s","eventType":"board.post-like.confirmed","aggregateUuid":"%s",
+                     "occurredAt":"2026-12-13T03:00:00.000000Z","payload":{"actorUuid":"%s","authorUuid":"%s"}}
+                    """.formatted(id, post, actor, recipient);
+                case COMMENT_LIKE -> """
+                    {"eventId":"%s","eventType":"comment.comment-like.confirmed","aggregateUuid":"%s",
+                     "occurredAt":"2026-12-13T03:00:00Z",
+                     "payload":{"actorUuid":"%s","authorUuid":"%s","postUuid":"%s"}}
+                    """.formatted(id, comment, actor, recipient, post);
+            };
         }
 
         String commentJson(String parent) {
