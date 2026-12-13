@@ -10,7 +10,9 @@
 
 멤버 서비스가 확정한 팔로우를 Kafka에서 받아 상대방의 알림을 생성한다. 언팔로우는 알림을 만들지 않는다. [팔로우 알림 정책](docs/notification.md#팔로우-알림-생성) · [이슈 #39](https://github.com/louie-kury/KJM-notification-service/issues/39)
 
-6단계에서는 단일 알림 인스턴스에서 댓글·팔로우 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
+게시글·댓글·대댓글의 좋아요 확정 이벤트를 소비해 대상 작성자에게 미읽음 알림을 저장한다. [좋아요 이벤트 계약](docs/notification.md#kafka-좋아요-확정-이벤트) · [이슈 #50](https://github.com/louie-kury/KJM-notification-service/issues/50)
+
+6단계에서는 단일 알림 인스턴스에서 알림 생성·읽음 커밋 후 본인의 열린 연결에 SSE 신호를 보낸다. 격리된 로컬 Gateway와 Auth에서 두 계정으로 로그인해 수신자 분리, 30초 연결 유지, 내부 토큰 만료 종료와 재접속 후 재조회를 확인했다. 갱신된 액세스 토큰으로 다시 연결하는 검증은 AUTH-003 배포 후 진행한다. [SSE 사용법](docs/notification.md#실시간-구독) · [이슈 #17](https://github.com/louie-kury/KJM-notification-service/issues/17)
 
 7단계에서는 최초 읽은 시각부터 UTC 기준 24시간이 지난 알림을 정리한다. 기존 알림의 수신자·이벤트 키는 `notification_event_receipt`에 이관해 정리 후 같은 이벤트가 들어와도 알림이 다시 생성되지 않게 한다. [이슈 #20](https://github.com/louie-kury/KJM-notification-service/issues/20)
 
@@ -140,7 +142,7 @@ docker compose ps
 
 ## Kafka 댓글 및 팔로우 소비 기동
 
-`NOTIFICATION_KAFKA_ENABLED=true`로 댓글과 팔로우 소비를 함께 켠다. 두 리스너 모두 자동 토픽 생성을 사용하지 않는다. 아래 준비 절차는 격리 환경에만 적용한다.
+`NOTIFICATION_KAFKA_ENABLED=true`로 댓글과 팔로우 소비를 함께 켠다. 각 좋아요 구독은 아래 구독별 플래그가 필요하다. 리스너는 자동 토픽 생성을 사용하지 않는다. 아래 준비 절차는 격리 환경에만 적용한다.
 
 1. 격리 로컬 Kafka 3.9.1과 MySQL 8.4.13을 준비한다. 브로커에 원본 토픽과 `<원본 토픽>.dlt`를 명시적으로 생성한다. 소비자가 원본과 같은 파티션 번호에 실패 메시지를 쓰므로 DLT는 원본과 파티션 수를 맞춘다. 로컬 단일 브로커에서는 복제 계수 1을 사용한다. 앱에는 원본 토픽의 읽기, 소비 그룹 사용, DLT 쓰기 권한이 필요하다.
 2. [로컬 기동](#로컬-기동)의 DB 설정과 함께 아래 변수를 `bootRun` 전에 지정한다. 아래 예시는 격리 브로커에서 기본 토픽과 그룹을 사용한다.
@@ -155,6 +157,15 @@ docker compose ps
 3. [댓글 이벤트 예시](docs/notification.md#kafka-댓글-등록-이벤트)의 키와 본문을 테스트 생산자로 발행한다. 같은 키·본문을 다시 발행한 뒤 소비 그룹이 두 번째 레코드까지 커밋했는지 확인한다. MySQL `notification`에서 `recipient_uuid`와 `event_id`가 일치하는 행 한 건과 기존 알림 UUID를 확인한다. 아래 통합 테스트는 이 절차와 실패 처리를 자동으로 확인한다. [Kafka·MySQL 통합 테스트](#kafka와-mysql-통합-테스트)
 
 4. [팔로우 계약](docs/notification.md#팔로우-알림-생성)에 따라 격리된 멤버 서비스에서 팔로우 → 취소 → 재팔로우를 실행한다. 원본 키와 이벤트 ID, 소비 오프셋, 수신자의 미읽음 수와 커밋 후 SSE를 대조한다. 취소에서는 알림이 늘지 않고 재팔로우에서 한 건이 추가된다.
+
+5. 좋아요 소비를 검증하려면 격리 브로커에 [좋아요 원본과 DLT](docs/notification.md#kafka-좋아요-확정-이벤트)를 준비한다. 전역 플래그와 함께 검증에 필요한 구독 플래그를 `bootRun` 전에 설정한다.
+
+   ```powershell
+   $env:NOTIFICATION_KAFKA_POST_LIKE_ENABLED = 'true'
+   $env:NOTIFICATION_KAFKA_COMMENT_LIKE_ENABLED = 'true'
+   ```
+
+   격리 게시판·댓글 서비스에서 게시글 즉시·배치, 댓글, 대댓글에 각각 좋아요를 요청한다. 작성자의 미읽음 알림 한 건과 커밋 후 SSE 한 번을 확인한다. 같은 이벤트의 키와 본문을 재전달한 뒤 소비 오프셋과 DB를 확인한다. 알림 수와 SSE는 증가하지 않아야 한다.
 
 ## 알림함 통합 테스트
 
@@ -191,7 +202,7 @@ docker compose ps
 ```powershell
 $env:NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS = '127.0.0.1:9092'
 try {
-    .\gradlew.bat --no-daemon test --rerun-tasks --tests '*CommentKafkaMysqlIntegrationTest' --tests '*FollowKafkaMysqlIntegrationTest'
+    .\gradlew.bat --no-daemon test --rerun-tasks --tests '*CommentKafkaMysqlIntegrationTest' --tests '*FollowKafkaMysqlIntegrationTest' --tests '*PostLikeKafkaMysqlIntegrationTest' --tests '*CommentLikeKafkaMysqlIntegrationTest'
 } finally {
     Remove-Item Env:NOTIFICATION_TEST_KAFKA_BOOTSTRAP_SERVERS -ErrorAction SilentlyContinue
     Remove-Item Env:NOTIFICATION_TEST_DB_PASSWORD -ErrorAction SilentlyContinue
