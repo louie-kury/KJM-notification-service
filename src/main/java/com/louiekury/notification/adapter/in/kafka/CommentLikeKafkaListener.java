@@ -1,5 +1,6 @@
 package com.louiekury.notification.adapter.in.kafka;
 
+import com.louiekury.notification.application.port.in.command.CreateLikeNotificationUseCase;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -7,8 +8,6 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
-
-import com.louiekury.notification.application.port.in.command.CreateLikeNotificationUseCase;
 
 @Component
 @ConditionalOnProperty(prefix = "notification.kafka", name = {"enabled", "comment-like-enabled"}, havingValue = "true")
@@ -24,7 +23,10 @@ class CommentLikeKafkaListener {
         this.createNotification = createNotification;
     }
 
-    @KafkaListener(topics = "${notification.kafka.comment-like-topic}", groupId = "${notification.kafka.comment-like-group-id}")
+    @KafkaListener(
+        topics = "${notification.kafka.comment-like-topic}",
+        groupId = "${notification.kafka.comment-like-group-id}"
+    )
     void consume(ConsumerRecord<byte[], byte[]> record, Acknowledgment acknowledgment) {
         String result = eventReader.readCommentLike(record.key(), record.value())
             .map(createNotification::create)
