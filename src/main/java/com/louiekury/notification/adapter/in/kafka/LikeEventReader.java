@@ -1,14 +1,12 @@
 package com.louiekury.notification.adapter.in.kafka;
 
+import com.louiekury.notification.application.port.in.dto.CreateLikeNotificationDto;
+import com.louiekury.notification.application.port.in.dto.CreateLikeNotificationDto.Kind;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
-
 import org.springframework.stereotype.Component;
-
-import com.louiekury.notification.application.port.in.dto.CreateLikeNotificationDto;
-import com.louiekury.notification.application.port.in.dto.CreateLikeNotificationDto.Kind;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 

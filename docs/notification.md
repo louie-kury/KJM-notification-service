@@ -21,7 +21,7 @@
 
 Gateway의 `GET /notification-service/api/notifications/stream`에 `Authorization: Bearer <access_token>`과 `Accept: text/event-stream` 헤더를 보낸다. 서비스 경로는 `GET /api/notifications/stream`이다. 계정은 Gateway 내부 신원에서 결정하고 토큰은 헤더로만 전달한다.
 
-연결에 성공하면 `200 text/event-stream`과 `:connected` 주석이 도착한다. 유지 신호는 30초마다 보내는 `:heartbeat` 주석이다. 댓글·대댓글·팔로우·게시글 좋아요 알림이 새로 저장되거나 개별·전체 읽음으로 미읽음 행이 변경되면, 커밋 후 해당 계정의 열린 연결마다 다음 이벤트를 보낸다.
+연결에 성공하면 `200 text/event-stream`과 `:connected` 주석이 도착한다. 유지 신호는 30초마다 보내는 `:heartbeat` 주석이다. 댓글·대댓글 작성, 팔로우, 게시글·댓글·대댓글 좋아요 알림이 새로 저장되거나 개별·전체 읽음으로 미읽음 행이 변경되면, 커밋 후 해당 계정의 열린 연결마다 다음 이벤트를 보낸다.
 
 ```text
 event:UNREAD_COUNT_CHANGED
@@ -116,7 +116,7 @@ data:{}
 | 댓글·대댓글 | `comment.comment-like.v1` / `comment.comment-like.v1.dlt` | `comment.comment-like.confirmed` | 좋아요가 달린 댓글·대댓글 UUID | `notification-comment-like-v1` |
 
 - 본문은 UTF-8 JSON 객체다. Kafka 키와 `aggregateUuid`는 같은 소문자 표준 UUID 문자열이다. `eventId`는 UUID, `occurredAt`은 `Z`로 끝나는 UTC 시각이다. `payload.actorUuid`는 누른 회원 UUID, `payload.authorUuid`는 좋아요가 달린 대상의 작성자 UUID다. 댓글·대댓글 이벤트의 `payload.postUuid`는 원글 UUID다.
-- 생산자는 좋아요 관계가 새로 만들어질 때 확정 이벤트를 기록하고 재발행 시 기존 키와 `eventId`를 사용한다. 자기 좋아요는 제외한다. 취소 확정 후 다시 좋아요를 등록하면 새 이벤트로 처리한다. [게시판 #49](https://github.com/louie-kury/KGB-board-service/issues/49) · [댓글 #24](https://github.com/louie-kury/KGB-comment-service/issues/24) · [알림 #50](https://github.com/louie-kury/KJM-notification-service/issues/50)
+- 생산자는 좋아요 관계가 새로 만들어질 때 확정 이벤트를 기록하고 재발행 시 기존 키와 `eventId`를 사용한다. 알림 서비스는 행위자와 대상 작성자가 같은 이벤트에서 알림을 저장하거나 SSE를 보내지 않는다. 취소 확정 후 다시 좋아요를 등록하면 새 이벤트로 처리한다. [게시판 #49](https://github.com/louie-kury/KGB-board-service/issues/49) · [댓글 #24](https://github.com/louie-kury/KGB-comment-service/issues/24) · [알림 #50](https://github.com/louie-kury/KJM-notification-service/issues/50)
 - 게시글은 `POST_LIKE`와 **게시글에 새 좋아요가 달렸습니다.**, 댓글·대댓글은 `COMMENT_LIKE`와 **댓글에 새 좋아요가 달렸습니다.**를 사용한다. 공통 제목은 **새 좋아요**다. `target.type`은 `POST`, `target.id`는 원글 UUID다. 최초 미읽음 저장이 커밋되면 수신자에게 SSE 변경 신호를 보낸다. 같은 수신자와 `eventId`의 재전달은 추가 저장과 SSE가 없다.
 - 두 구독의 기본값은 비활성이다. 전역 `NOTIFICATION_KAFKA_ENABLED`와 구독별 `NOTIFICATION_KAFKA_POST_LIKE_ENABLED` 또는 `NOTIFICATION_KAFKA_COMMENT_LIKE_ENABLED`가 모두 `true`여야 해당 구독이 시작된다. 커밋 오프셋이 없으면 `earliest`로 읽는다. 공유 dev는 향후 발행 시 보존된 누적 이벤트를 모두 처리한다.
 - 운영에서는 활성화 전에 원본·DLT의 동일 파티션 수, 생산자 원본 쓰기, 소비자 원본 읽기·그룹 사용·DLT 쓰기 권한과 보존 기간을 확인한다. 게시판과 댓글 배포의 기본값은 확정 이벤트 발행 중지다. 알림 운영 배포 설정은 전역 Kafka 플래그만 전달하므로 이 설정으로 배포 시 두 좋아요 구독은 기본값이 적용된다. 운영 발행과 소비 활성화, 누적분 처리 시점은 별도 합의 후 확인한다.

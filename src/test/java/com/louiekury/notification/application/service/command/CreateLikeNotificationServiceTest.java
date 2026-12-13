@@ -78,7 +78,10 @@ class CreateLikeNotificationServiceTest {
         var service = new CreateLikeNotificationService(notification -> fail("Unexpected write"),
             changes::add, Clock.systemUTC());
 
-        assertEquals(Result.SELF_LIKE, service.create(new CreateLikeNotificationDto(event, actor, actor, post, Kind.COMMENT_LIKE)));
+        assertEquals(
+            Result.SELF_LIKE,
+            service.create(new CreateLikeNotificationDto(event, actor, actor, post, Kind.COMMENT_LIKE))
+        );
         assertTrue(changes.isEmpty());
     }
 

@@ -1,17 +1,15 @@
 package com.louiekury.notification.application.service.command;
 
-import java.time.Clock;
-import java.time.LocalDateTime;
-import java.time.ZoneOffset;
-
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
-
 import com.louiekury.notification.application.port.in.command.CreateLikeNotificationUseCase;
 import com.louiekury.notification.application.port.in.dto.CreateLikeNotificationDto;
 import com.louiekury.notification.application.port.out.NotificationWritePort;
 import com.louiekury.notification.domain.model.Notification;
+import java.time.Clock;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CreateLikeNotificationService implements CreateLikeNotificationUseCase {
@@ -36,10 +34,18 @@ public class CreateLikeNotificationService implements CreateLikeNotificationUseC
         LocalDateTime createdAt = LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC).withNano(0);
         var candidate = switch (request.getKind()) {
             case POST_LIKE -> Notification.createPostLike(
-                request.getEventId(), request.getActorUuid(), request.getRecipientUuid(), request.getPostUuid(), createdAt
+                request.getEventId(),
+                request.getActorUuid(),
+                request.getRecipientUuid(),
+                request.getPostUuid(),
+                createdAt
             );
             case COMMENT_LIKE -> Notification.createCommentLike(
-                request.getEventId(), request.getActorUuid(), request.getRecipientUuid(), request.getPostUuid(), createdAt
+                request.getEventId(),
+                request.getActorUuid(),
+                request.getRecipientUuid(),
+                request.getPostUuid(),
+                createdAt
             );
         };
         if (candidate.isEmpty()) {
