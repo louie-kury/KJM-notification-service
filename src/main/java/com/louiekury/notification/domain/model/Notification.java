@@ -63,6 +63,26 @@ public final class Notification {
         return create(eventId, actorUuid, recipientUuid, Type.FOLLOW, null, createdAt);
     }
 
+    public static Optional<Notification> createPostLike(
+        UUID eventId,
+        UUID actorUuid,
+        UUID recipientUuid,
+        UUID postUuid,
+        LocalDateTime createdAt
+    ) {
+        return create(eventId, actorUuid, recipientUuid, Type.POST_LIKE, new Target(postUuid), createdAt);
+    }
+
+    public static Optional<Notification> createCommentLike(
+        UUID eventId,
+        UUID actorUuid,
+        UUID recipientUuid,
+        UUID postUuid,
+        LocalDateTime createdAt
+    ) {
+        return create(eventId, actorUuid, recipientUuid, Type.COMMENT_LIKE, new Target(postUuid), createdAt);
+    }
+
     private static Optional<Notification> create(
         UUID eventId,
         UUID actorId,
@@ -96,7 +116,9 @@ public final class Notification {
     public enum Type {
         COMMENT("새 댓글", "게시글에 새 댓글이 달렸습니다."),
         REPLY("새 답글", "댓글에 새 답글이 달렸습니다."),
-        FOLLOW("새 팔로워", "새 팔로워가 있습니다.");
+        FOLLOW("새 팔로워", "새 팔로워가 있습니다."),
+        POST_LIKE("새 좋아요", "게시글에 새 좋아요가 달렸습니다."),
+        COMMENT_LIKE("새 좋아요", "댓글에 새 좋아요가 달렸습니다.");
 
         private final String title;
         private final String content;
